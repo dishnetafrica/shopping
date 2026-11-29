@@ -25,6 +25,12 @@ class WhatsAppLinesTest extends TestCase
 
     private User $aida;
 
+    /** @var array<string,string> line → state the mocked Evolution reports */
+    private array $states = [];
+
+    /** @var list<string> lines the mocked Evolution was asked to create */
+    private array $created = [];
+
     protected function tearDown(): void
     {
         app(TenantContext::class)->reset();
@@ -44,7 +50,8 @@ class WhatsAppLinesTest extends TestCase
         $main = (string) $this->t->whatsapp_instance;
         $evo = Mockery::mock(EvolutionAdmin::class);
         $evo->shouldReceive('configured')->andReturn(true);
-        $evo->shouldReceive('createIfMissing')->andReturn([]);
+        $evo->shouldReceive('createIfMissing')->andReturnUsing(function ($i) { $this->created[] = $i; return []; });
+        $evo->shouldReceive('state')->andReturnUsing(fn ($i) => $this->states[$i] ?? 'open');
         $evo->shouldReceive('getWebhook')->andReturn(['url' => 'https://example.test/api/webhook/whatsapp/evolution']);
         $evo->shouldReceive('setWebhook')->with(Mockery::any(), 'https://example.test/api/webhook/whatsapp/evolution')->andReturnNull();
         $evo->shouldReceive('pairingCode')->andReturn('ABCD-1234');
@@ -102,6 +109,16 @@ class WhatsAppLinesTest extends TestCase
 
         $this->cmd('wa_new_code', ['line' => $line . ' — +211921443004'])->assertJson(['ok' => true])->assertJsonFragment(['message' => 'Link code for +211921443004: ABCD-1234 (shown on this screen for 3 minutes).']);
         $this->cmd('wa_add_number', ['number' => '12345'])->assertJson(['ok' => false]);
+
+        // 29 Nov 2026: the line was gone from Evolution — a new code creates it again first.
+        $this->created = [];
+        $this->states[$line] = 'missing';
+        $this->cmd('wa_new_code', ['line' => $line])->assertJson(['ok' => true]);
+        $this->assertSame([$line], $this->created, 'a missing line is created again before the code');
+        $this->states[$line] = 'close';
+        $this->created = [];
+        $this->cmd('wa_new_code', ['line' => $line])->assertJson(['ok' => true]);
+        $this->assertSame([], $this->created, 'a line that exists is not created again');
     }
 
     public function test_a_salesperson_cannot_change_the_numbers(): void

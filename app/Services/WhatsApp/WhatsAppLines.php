@@ -109,6 +109,11 @@ class WhatsAppLines
             return ['ok' => false, 'message' => 'Choose one of your numbers.'];
         }
         Cache::forget("wa_line_info:{$instance}");
+        // A line that is gone from Evolution cannot give a code: create it again first (29 Nov 2026, Mecklyne's line).
+        if ($c->driver === 'evolution' && $this->evo->state($instance) === 'missing') {
+            $this->evo->createIfMissing($instance);
+            $this->evo->setWebhook($instance, $this->webhookUrl($t));
+        }
         $code = $this->code($t, $instance, (string) $c->number);
 
         return $code
