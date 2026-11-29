@@ -143,4 +143,9 @@ class SalesHarnessTest extends TestCase
     {
         $this->harness('missed_reply.php');
     }
+
+    public function test_a_salespersons_whatsapp_line_is_judged_dead_on_its_state_not_on_how_quiet_it_is(): void
+    {
+        $this->harness('line_health.php');
+    }
 }

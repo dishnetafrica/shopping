@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Tenant;
 use App\Services\WhatsApp\EvolutionAdmin;
 use App\Services\WhatsApp\EvolutionGateway;
+use App\Services\WhatsApp\LineHealth;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -126,12 +127,48 @@ class WaWatchdogCommand extends Command
             if (($c->driver ?? 'evolution') !== 'evolution' || ! $c->instance) continue;
             $extra++;
             $st = $evo->state($c->instance);
-            if ($st === 'open' || $st === 'connecting') continue;
+            $downKey = "wa:ch_down_since:{$c->id}";
+            if (LineHealth::up($st)) {
+                Cache::forget($downKey);
+                continue;
+            }
+            // Anything but "open" is down: a re-created line waits in "connecting" for its link code (29 Nov 2026).
             $extraDown++;
+            $since = (int) Cache::get($downKey, 0);
+            if ($since === 0) {
+                $since = $now->getTimestamp();
+                Cache::put($downKey, $since, now()->addDays(14));
+            }
             $throttle = "wa:reconnect:ch:{$c->id}";
             if (Cache::add($throttle, 1, self::RECONNECT_EVERY_MIN * 60)) {
-                try { $evo->qr($c->instance); Log::info('wa.ch_reconnect_nudge', ['channel' => $c->id, 'tenant' => $c->tenant_id]); }
-                catch (\Throwable $e) { Log::warning('wa.ch_reconnect_failed', ['channel' => $c->id, 'err' => $e->getMessage()]); }
+                try {
+                    if (LineHealth::missing($st)) {
+                        // Gone from Evolution (Mecklyne's line, 26–29 Nov): create it again so a link code can work.
+                        $evo->createIfMissing($c->instance);
+                        $main = (string) ($c->tenant?->whatsapp_instance ?? '');
+                        $w = $main !== '' ? $evo->getWebhook($main) : [];
+                        $evo->setWebhook($c->instance, (string) (data_get($w, 'url') ?: data_get($w, 'webhook.url') ?: url('/api/webhook/whatsapp/evolution')));
+                        Log::info('wa.ch_recreated', ['channel' => $c->id, 'tenant' => $c->tenant_id]);
+                    } elseif ($st !== 'connecting') {
+                        $evo->qr($c->instance);
+                        Log::info('wa.ch_reconnect_nudge', ['channel' => $c->id, 'tenant' => $c->tenant_id]);
+                    }
+                } catch (\Throwable $e) { Log::warning('wa.ch_reconnect_failed', ['channel' => $c->id, 'err' => $e->getMessage()]); }
+            }
+            // Down long enough: tell the owner and the line's salesperson — a re-link needs a person (29 Nov 2026:
+            // Mecklyne's line was gone for three days and nobody knew). Sent from the main line, which is up.
+            if (LineHealth::alertDue($since, $now->getTimestamp()) && Cache::add("wa:ch_alert:{$c->id}", 1, now()->addHours(LineHealth::ALERT_EVERY_HOURS))) {
+                $t = $c->tenant;
+                if ($t) {
+                    $owner = $c->owner_user_id ? \App\Models\User::where('tenant_id', $t->id)->find($c->owner_user_id) : null;
+                    $text = LineHealth::alertText((string) $t->name, (string) $c->number, $owner?->name);
+                    $to = array_values(array_unique(array_filter(array_merge($t->ownerAlertNumbers(),
+                        [preg_replace('/\D/', '', (string) $owner?->phone) ?? '']))));
+                    foreach ($to as $n) {
+                        \App\Jobs\NotifyOwner::dispatch($t->id, $text, (string) $n);
+                    }
+                    \App\Support\BotTrace::log($t->id, 'wa', null, 'wa_line_down', "{$c->instance}: {$st}");
+                }
             }
         }
         if ($extra) $this->info("wa:watchdog also checked {$extra} extra numbers, {$extraDown} down.");
