@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Jobs\NotifyOwner;
+use App\Models\CustomerProfile;
 use App\Models\Lead;
 use App\Models\Message;
 use App\Models\Tenant;
@@ -32,6 +33,8 @@ use Illuminate\Console\Command;
  *
  *   php artisan isp:winback 31                 # dry run: what it would do, nothing written
  *   php artisan isp:winback 31 --apply
+ *   php artisan isp:winback 31 --refresh [--apply]   # update the open win-back leads: the number to call (recovered
+ *                                                     # by crm:recover-numbers), what kind of customer, the suggested message
  */
 class IspWinbackCommand extends Command
 {
@@ -39,6 +42,7 @@ class IspWinbackCommand extends Command
         {--per-day=15 : most follow-ups due per salesperson per day} {--since= : only customers who wrote since this date (YYYY-MM-DD)}
         {--sample=8 : example leads to print}
         {--assign : give win-back leads that have no salesperson to salespeople in turn (with --apply to write)}
+        {--refresh : update the open win-back leads: number to call, kind of customer, suggested message (with --apply to write)}
         {--allow-unassigned : create leads even when the business has no salesperson yet}';
 
     protected $description = 'Internet provider: turn the WhatsApp history into a win-back lead list for salespeople (dry run unless --apply)';
@@ -58,6 +62,9 @@ class IspWinbackCommand extends Command
             $this->error('This business has no Evolution WhatsApp line to read.');
 
             return self::FAILURE;
+        }
+        if ($this->option('refresh')) {
+            return $this->refresh($tenant, $history, (bool) $this->option('apply'));
         }
         $apply = (bool) $this->option('apply');
         $perDay = max(1, (int) $this->option('per-day'));
@@ -106,7 +113,8 @@ class IspWinbackCommand extends Command
             // WhatsApp hid the number (an @lid chat with none from Evolution). Replies to such a chat DO
             // arrive: live chat, 16 Nov 2026 — our bot asked a hidden-id customer for their area and they
             // answered it within a minute. They can be messaged from the inbox, not called.
-            $picked[$phone] = $c + ['name' => (string) ($chat['name'] ?? ''), 'hidden' => ! empty($chat['hidden'])];
+            $picked[$phone] = $c + ['name' => (string) ($chat['name'] ?? ''), 'hidden' => ! empty($chat['hidden']),
+                'call' => self::callNumber($tenant, $phone, ! empty($chat['hidden']))];
         }
 
         $bySeg = array_count_values(array_column($picked, 'segment'));
@@ -117,7 +125,8 @@ class IspWinbackCommand extends Command
             $this->line(sprintf('  %-18s %4d  %s', $seg, $n, Winback::SEGMENTS[$seg] ?? ''));
         }
         $this->line('  of which we never answered their last message: ' . count(array_filter($picked, fn ($c) => $c['unanswered'])));
-        $this->line('  of which WhatsApp hides the phone number (message from the inbox; cannot be called): ' . count(array_filter($picked, fn ($c) => $c['hidden'])));
+        $this->line('  of which WhatsApp hides the chat number but we have their number (crm:recover-numbers): ' . count(array_filter($picked, fn ($c) => $c['hidden'] && $c['call'] !== null)));
+        $this->line('  of which there is no number to call (message from the inbox only): ' . count(array_filter($picked, fn ($c) => $c['call'] === null)));
         $this->info('Left out:');
         ksort($skip);
         foreach ($skip as $why => $n) {
@@ -132,7 +141,7 @@ class IspWinbackCommand extends Command
         $this->newLine();
         $this->info('Examples (best first):');
         foreach (array_slice($picked, 0, max(0, (int) $this->option('sample')), true) as $phone => $c) {
-            $this->line('  ' . ($c['hidden'] ? "[number hidden by WhatsApp, id {$phone}] " : "+{$phone} ") . ($c['name'] !== '' ? "({$c['name']}) " : '') . "— {$c['segment']}, {$c['service']}, score {$c['score']}, last wrote " . date('j M Y', $c['last_in']) . ($c['unanswered'] ? ', UNANSWERED' : ''));
+            $this->line('  ' . ($c['call'] !== null ? "+{$c['call']} " . ($c['hidden'] ? "(WhatsApp chat id {$phone}) " : '') : "[number hidden by WhatsApp, id {$phone}] ") . ($c['name'] !== '' ? "({$c['name']}) " : '') . "— {$c['segment']}, {$c['service']}, score {$c['score']}, last wrote " . date('j M Y', $c['last_in']) . ($c['unanswered'] ? ', UNANSWERED' : ''));
             $this->line('     said: ' . mb_substr($c['summary'], 0, 200));
             $this->line('     first message: ' . Winback::opener($c['segment'], $c['service'], $c['unanswered'], $c['name'], '<salesperson>', (string) $tenant->name));
         }
@@ -180,13 +189,11 @@ class IspWinbackCommand extends Command
                 'dedupe_key'       => 'winback:' . $phone,
                 'lead_score'       => $c['score'],
                 'message'          => $c['summary'],
-                'notes'            => "WIN-BACK · {$label} · last wrote " . date('j M Y', $c['last_in']) . ($c['unanswered'] ? ' · WE NEVER ANSWERED' : '')
-                                    . ($c['hidden'] ? "\nWhatsApp hides this customer's phone number: message them from the ShopBot inbox (they cannot be called) and ask for a number to call." : '')
-                                    . "\nSuggested first message (edit it, then send it yourself from the inbox):\n{$opener}",
+                'notes'            => self::notes($c, $opener),
                 'source'           => 'winback',
                 // A hidden number gets its own tag: the legacy Leads page (frozen V2) shows the tag beside the
                 // lead but still offers call / wa.me links built from the digits, which do not reach this customer.
-                'tag'              => $c['hidden'] ? 'winback · number hidden: use inbox' : 'winback',
+                'tag'              => self::tag($c),
                 'status'           => $u ? 'assigned' : 'new',
                 'owner_user_id'    => $u?->id,
                 'assigned_to'      => $u ? (preg_replace('/\D/', '', (string) $u->phone) ?: null) : null,
@@ -278,6 +285,121 @@ class IspWinbackCommand extends Command
         $this->info('Assigned ' . array_sum(array_column($perOwner, 'n')) . ' win-back leads.');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The open win-back leads brought up to date (1 Dec 2026): the phone number to call, recovered from the
+     * WhatsApp history for customers WhatsApp hides (crm:recover-numbers) — the leads still said "cannot be
+     * called" —, the kind of customer with the current rules (an existing customer moving their service, no
+     * coverage where they are, a large setup), and the suggested first message to match. Owner, status and
+     * follow-up date are kept. Dry run unless $apply.
+     */
+    private function refresh(Tenant $tenant, EvolutionHistory $history, bool $apply): int
+    {
+        $leads = Lead::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('dedupe_key', 'like', 'winback:%')
+            ->whereIn('status', Lead::OPEN_STATUSES)->orderByDesc('lead_score')->orderBy('id')->get();
+        $this->info(($apply ? '' : '[DRY RUN — nothing is written] ') . "{$tenant->name}: {$leads->count()} open win-back leads; reading the WhatsApp history…");
+        $chats = $history->chats((string) $tenant->whatsapp_instance);
+        $now = time();
+        $numbers = 0;
+        $moved = [];
+        $shown = 0;
+        foreach ($leads as $l) {
+            $phone = preg_replace('/\D/', '', (string) $l->customer_phone) ?? '';
+            $chat = $chats[$phone] ?? null;
+            $hidden = $chat ? ! empty($chat['hidden']) : str_contains((string) $l->tag, 'number hidden');
+            $c = $chat ? Winback::classify($chat['rows'], $now) : null;
+            if (! $c || $c['skip'] !== null || $c['segment'] === null) {
+                $c = null;                                  // the history no longer reads as a lead: keep what the lead says
+            }
+            $old = preg_match('/^WIN-BACK · (.+?) · last wrote/u', (string) $l->notes, $m) ? $m[1] : '';
+            $oldSeg = (string) (array_search($old, Winback::SEGMENTS, true) ?: '');
+            $call = self::callNumber($tenant, $phone, $hidden);
+            $gotNumber = $hidden && $call !== null && str_contains((string) $l->tag, 'number hidden');
+            $newSeg = $c['segment'] ?? $oldSeg;
+            if (! $gotNumber && $newSeg === $oldSeg) {
+                continue;
+            }
+            $numbers += $gotNumber ? 1 : 0;
+            if ($newSeg !== $oldSeg && $oldSeg !== '') {
+                $moved["{$oldSeg} → {$newSeg}"] = ($moved["{$oldSeg} → {$newSeg}"] ?? 0) + 1;
+            }
+            if ($shown < 8 && $newSeg !== $oldSeg) {
+                $shown++;
+                $this->line("  #{$l->id} " . ($call !== null ? "+{$call}" : "[hidden id {$phone}]") . ": {$oldSeg} → {$newSeg} · " . mb_substr((string) ($c['summary'] ?? $l->message), 0, 140));
+            }
+            if (! $apply) {
+                continue;
+            }
+            $owner = $l->owner_user_id ? User::where('tenant_id', $tenant->id)->find($l->owner_user_id) : null;
+            if ($c) {
+                $c += ['name' => (string) ($chat['name'] ?? $l->customer_name ?? ''), 'hidden' => $hidden, 'call' => $call];
+                $l->update([
+                    'notes'      => self::notes($c, Winback::opener($c['segment'], $c['service'], $c['unanswered'], $c['name'], $owner?->name ?: 'your salesperson', (string) $tenant->name)),
+                    'tag'        => self::tag($c),
+                    'lead_score' => $c['score'],
+                    'message'    => $c['summary'],
+                ]);
+            } else {
+                // No history to re-read: only the number line and tag change.
+                $l->update([
+                    'notes' => (string) preg_replace("/\nWhatsApp hides this customer's phone number:[^\n]*/u", "\n" . self::numberLine(true, $call), (string) $l->notes),
+                    'tag'   => self::tag(['hidden' => true, 'call' => $call]),
+                ]);
+            }
+        }
+        $this->info(($apply ? 'Updated: ' : 'Would update: ') . "{$numbers} leads now have a number to call" . ($moved ? '; kind of customer changed: ' . implode(', ', array_map(fn ($k, $n) => "{$n} {$k}", array_keys($moved), $moved)) : '') . '.');
+        if (! $apply) {
+            $this->comment('Run again with --refresh --apply to update them.');
+        }
+
+        return self::SUCCESS;
+    }
+
+    /** The number to call: the chat's own, or for a chat WhatsApp hides, the real number we found or were given. */
+    private static function callNumber(Tenant $tenant, string $phone, bool $hidden): ?string
+    {
+        if (! $hidden) {
+            return $phone;
+        }
+        $alt = preg_replace('/\D/', '', (string) CustomerProfile::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('phone', $phone)->value('alt_phone')) ?? '';
+
+        return strlen($alt) >= 8 ? $alt : null;
+    }
+
+    private static function numberLine(bool $hidden, ?string $call): string
+    {
+        if (! $hidden) {
+            return '';
+        }
+
+        return $call !== null
+            ? "WhatsApp hides this customer's chat number. Their phone number is +{$call} (from the WhatsApp history): call them, or message them from the ShopBot inbox."
+            : "WhatsApp hides this customer's phone number: message them from the ShopBot inbox (they cannot be called) and ask for a number to call.";
+    }
+
+    /** What the lead card says. */
+    private static function notes(array $c, string $opener): string
+    {
+        $label = Winback::SEGMENTS[$c['segment']] ?? $c['segment'];
+        $line = self::numberLine((bool) $c['hidden'], $c['call'] ?? null);
+
+        return "WIN-BACK · {$label} · last wrote " . date('j M Y', $c['last_in']) . ($c['unanswered'] ? ' · WE NEVER ANSWERED' : '')
+            . ($line !== '' ? "\n{$line}" : '')
+            . "\nRead the chat first, then edit this suggested first message and send it yourself from the inbox:\n{$opener}";
+    }
+
+    /**
+     * A chat WhatsApp hides keeps a warning tag: the frozen V2 Leads page builds its Call and WhatsApp links from
+     * the chat id, which reach nobody. With a recovered number the tag carries it (Codex on #185); the column holds 60.
+     */
+    private static function tag(array $c): string
+    {
+        if (empty($c['hidden'])) {
+            return 'winback';
+        }
+
+        return ($c['call'] ?? null) === null ? 'winback · number hidden: use inbox' : 'winback · chat id hidden: call +' . $c['call'];
     }
 
     private static function digitsList(array $list): array

@@ -37,7 +37,7 @@ class IspWinbackTest extends TestCase
             'messageTimestamp' => time() - $daysAgo * 86400, 'message' => ['conversation' => $text]];
     }
 
-    private function setUpBusiness(bool $withSales = true): Tenant
+    private function setUpBusiness(bool $withSales = true, array $more = []): Tenant
     {
         $t = Tenant::factory()->create(['whatsapp_instance' => 'inst_' . uniqid(), 'whatsapp_driver' => 'evolution', 'settings' => ['vertical' => 'isp', 'currency' => 'USD', 'timezone' => 'Africa/Juba', 'bot_muted' => ['211900000009']]]);
         app(TenantContext::class)->set($t->id);
@@ -62,6 +62,7 @@ class IspWinbackTest extends TestCase
             // WhatsApp's own account (the "busiest season" tips): never a customer
             ['key' => ['remoteJid' => '0@s.whatsapp.net', 'fromMe' => false, 'id' => 'WA0'], 'pushName' => '0', 'messageTimestamp' => time() - 9 * 86400, 'message' => ['conversation' => '*Get ready for the busiest season of the year*']],
         ];
+        $records = array_merge($records, $more);
         $evo = new class($records) extends EvolutionAdmin {
             public function __construct(private array $records) {}
             public function configured(): bool { return true; }
@@ -80,7 +81,7 @@ class IspWinbackTest extends TestCase
         $this->artisan('isp:winback', ['tenant' => $t->id])
             ->expectsOutputToContain('[DRY RUN')
             ->expectsOutputToContain('To chase: 5')
-            ->expectsOutputToContain('WhatsApp hides the phone number (message from the inbox; cannot be called): 1')
+            ->expectsOutputToContain('there is no number to call (message from the inbox only): 1')
             ->expectsOutputToContain('211900000005')                     // received the old bot's staff alerts
             ->assertSuccessful();
 
@@ -126,6 +127,46 @@ class IspWinbackTest extends TestCase
 
         $this->artisan('isp:winback', ['tenant' => $t->id, '--apply' => true])->assertSuccessful();
         $this->assertSame(5, Lead::withoutGlobalScopes()->where('tenant_id', $t->id)->count(), 're-running adds nothing');
+    }
+
+    /**
+     * 1 Dec 2026: 158 of 168 leads said "cannot be called" although crm:recover-numbers had found most numbers,
+     * and an existing customer moving their office was sent "are you still looking? quotation today".
+     */
+    public function test_refresh_gives_the_leads_their_number_and_the_right_kind_and_message(): void
+    {
+        Bus::fake([NotifyOwner::class]);
+        $t = $this->setUpBusiness(true, [$this->rec('211900000008', 5, false, "I'm using Dishnet WiFi and I want to relocate the office")]);
+        $sales = User::where('tenant_id', $t->id)->where('role', 'sales')->orderBy('id')->first();
+        CustomerProfile::withoutGlobalScopes()->create(['tenant_id' => $t->id, 'phone' => '123456789012345', 'alt_phone' => '211933000001']);
+        $lead = fn (string $phone, string $label, string $tag, string $extra = '') => Lead::create([
+            'tenant_id' => $t->id, 'customer_phone' => $phone, 'intent' => 'lead', 'interest' => 'Internet', 'dedupe_key' => 'winback:' . $phone,
+            'lead_score' => 80, 'message' => 'old', 'source' => 'winback', 'tag' => $tag, 'status' => 'assigned', 'owner_user_id' => $sales->id,
+            'notes' => "WIN-BACK · {$label} · last wrote 26 Nov 2026{$extra}\nSuggested first message (edit it, then send it yourself from the inbox):\nHello, this is {$sales->name} from DishNet. You were asking about getting internet with us. Are you still looking? I can send you a quotation today and arrange the installation.",
+            'next_followup_at' => now()->addDays(2)->setTime(9, 0),
+        ]);
+        $hidden = $lead('123456789012345', 'Asked about a service or price', 'winback · number hidden: use inbox',
+            "\nWhatsApp hides this customer's phone number: message them from the ShopBot inbox (they cannot be called) and ask for a number to call.");
+        $moving = $lead('211900000008', 'Was ready to buy, visit or be called', 'winback');
+        $due = $moving->next_followup_at->toDateTimeString();
+
+        $this->artisan('isp:winback', ['tenant' => $t->id, '--refresh' => true])
+            ->expectsOutputToContain('Would update: 1 leads now have a number to call; kind of customer changed: 1 hot → existing_customer')
+            ->assertSuccessful();
+        $this->assertSame('winback · number hidden: use inbox', $hidden->fresh()->tag, 'a dry run changes nothing');
+
+        $this->artisan('isp:winback', ['tenant' => $t->id, '--refresh' => true, '--apply' => true])->assertSuccessful();
+        $h = $hidden->fresh();
+        $this->assertSame('winback · chat id hidden: call +211933000001', $h->tag, 'the old Leads page builds its call link from the chat id: the tag gives the number (Codex on #185)');
+        $this->assertStringContainsString('Their phone number is +211933000001', (string) $h->notes);
+        $this->assertStringNotContainsString('cannot be called', (string) $h->notes);
+        $m = $moving->fresh();
+        $this->assertStringContainsString('WIN-BACK · Already a customer', (string) $m->notes);
+        $this->assertStringContainsString('account manager', (string) $m->notes, 'their account manager, not "quotation today"');
+        $this->assertStringNotContainsString('quotation today', (string) $m->notes);
+        $this->assertSame([$sales->id, 'assigned', $due], [(int) $m->owner_user_id, $m->status, $m->next_followup_at->toDateTimeString()], 'owner, status and date kept');
+        $this->assertSame(2, Lead::withoutGlobalScopes()->where('tenant_id', $t->id)->count(), 'nothing new created');
+        Bus::assertNotDispatched(NotifyOwner::class);
     }
 
     private function addSales(Tenant $t): void

@@ -3,6 +3,7 @@
 // App\Services\WhatsApp\EvolutionHistory::parse (reading the line's stored history). Framework-free.
 // Every conversation here is made up; the shapes follow the live patterns seen in DishNet's history.
 //   php qa/isp_winback.php
+require __DIR__ . '/../app/Services/Isp/IspQuotePlan.php';
 require __DIR__ . '/../app/Services/Isp/Winback.php';
 require __DIR__ . '/../app/Services/WhatsApp/EvolutionHistory.php';
 
@@ -69,6 +70,19 @@ foreach (array_keys(W::SEGMENTS) as $s) {
 chk('no first message states any amount (prices changed: the quotation carries today\'s)', preg_match('/\d/', $all), 0);
 chk('the price-changed message says prices changed, without numbers', str_contains(W::opener('price_changed', 'starlink', false, 'Ann', 'Justus', 'DishNet'), 'our prices were different'), true);
 chk('an existing customer hears from their account manager, not a pitch', [str_contains(W::opener('existing_customer', 'fiber', true, 'Ann', 'Justus', 'DishNet'), 'account manager'), str_contains(W::opener('existing_customer', 'fiber', true, 'Ann', 'Justus', 'DishNet'), 'quotation')], [true, false]);
+
+echo "== 1 Dec 2026: customers the sales opener does not fit\n";
+chk('using our WiFi and moving the office: an existing customer', $c([[$d(5), false, "I'm using Dishnet WiFi and I want to relocate the office"]])['segment'], 'existing_customer');
+chk('weak WiFi, "come and fix this": an existing customer', $c([[$d(5), false, 'Yes, but the WiFi is very weak'], [$d(5), false, 'First come and fix this']])['segment'], 'existing_customer');
+chk('a NEW customer who moved to Juba is not an existing one', $c([[$d(5), false, 'I recently relocated to Juba and I need starlink']])['segment'], 'hot');
+chk('we said there is no coverage there (they quote it): no coverage, not "quotation today"', $c([[$d(5), false, 'as you said you do not have coverage in wau I con confirm I need it now']])['segment'], 'no_coverage');
+chk('we said it ourselves', $c([[$d(9), false, 'I need starlink in Pochalla'], [$d(9), true, 'Sorry, we do not have coverage there yet']])['segment'], 'no_coverage');
+chk('"no coverage limits" and "the warranty does not cover" are not a no-coverage area', [$c([[$d(5), false, 'I want to buy starlink'], [$d(5), true, 'Starlink has no coverage limits']])['segment'], $c([[$d(5), false, 'I want to buy starlink'], [$d(5), true, 'The warranty does not cover water damage']])['segment']], ['hot', 'hot']);
+$big = $c([[$d(5), false, 'i want to use the internet for business'], [$d(5), false, 'atlist more than 200 people up to 500 people']]);
+chk('200 to 500 people: a large setup (custom quotation), first in the list', [$big['segment'], $big['users'], $big['score'] > $c([[$d(5), false, 'I want to buy starlink']])['score']], ['large_setup', 500, true]);
+chk('another business\'s automatic reply is not what the customer said', $c([[$d(5), false, 'Okay how many Meters for the Cables'], [$d(5), false, 'Thank you for contacting GOD OF MERCY COMPUTER CENTER! Please let us know how we can help you.']])['summary'], '"Okay how many Meters for the Cables"');
+chk('the no-coverage message asks where, promises nothing', [str_contains(W::opener('no_coverage', 'starlink', false, 'Deng', 'Justus', 'DishNet'), 'Tell me the exact place'), str_contains(W::opener('no_coverage', 'starlink', false, 'Deng', 'Justus', 'DishNet'), 'quotation')], [true, false]);
+chk('the large-setup message offers a call or visit and a custom quotation', str_contains(W::opener('large_setup', 'unsure', true, 'Deng', 'Justus', 'DishNet'), 'custom quotation'), true);
 
 echo "== spreading the work\n";
 $s = W::schedule(['1' => ['owner' => 7, 'score' => 50], '2' => ['owner' => 7, 'score' => 90], '3' => ['owner' => 7, 'score' => 70], '4' => ['owner' => 8, 'score' => 10]], 2);
