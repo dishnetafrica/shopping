@@ -157,7 +157,7 @@ class IspWinbackTest extends TestCase
 
         $this->artisan('isp:winback', ['tenant' => $t->id, '--refresh' => true, '--apply' => true])->assertSuccessful();
         $h = $hidden->fresh();
-        $this->assertSame('winback', $h->tag);
+        $this->assertSame('winback · chat id hidden: call +211933000001', $h->tag, 'the old Leads page builds its call link from the chat id: the tag gives the number (Codex on #185)');
         $this->assertStringContainsString('Their phone number is +211933000001', (string) $h->notes);
         $this->assertStringNotContainsString('cannot be called', (string) $h->notes);
         $m = $moving->fresh();

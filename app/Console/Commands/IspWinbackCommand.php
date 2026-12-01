@@ -389,10 +389,17 @@ class IspWinbackCommand extends Command
             . "\nRead the chat first, then edit this suggested first message and send it yourself from the inbox:\n{$opener}";
     }
 
-    /** A hidden number with no number to call gets its own tag (the frozen V2 Leads page builds call links from the digits). */
+    /**
+     * A chat WhatsApp hides keeps a warning tag: the frozen V2 Leads page builds its Call and WhatsApp links from
+     * the chat id, which reach nobody. With a recovered number the tag carries it (Codex on #185); the column holds 60.
+     */
     private static function tag(array $c): string
     {
-        return ! empty($c['hidden']) && ($c['call'] ?? null) === null ? 'winback · number hidden: use inbox' : 'winback';
+        if (empty($c['hidden'])) {
+            return 'winback';
+        }
+
+        return ($c['call'] ?? null) === null ? 'winback · number hidden: use inbox' : 'winback · chat id hidden: call +' . $c['call'];
     }
 
     private static function digitsList(array $list): array
