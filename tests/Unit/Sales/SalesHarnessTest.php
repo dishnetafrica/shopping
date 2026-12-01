@@ -158,4 +158,9 @@ class SalesHarnessTest extends TestCase
     {
         $this->harness('customer_data.php');
     }
+
+    public function test_a_customer_ready_to_buy_is_recognised_and_a_date_too_soon_is_flagged(): void
+    {
+        $this->harness('ready_to_buy.php');
+    }
 }

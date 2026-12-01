@@ -111,6 +111,12 @@ chk('live: "I will confirm the prices … with the team. Please hold on"', S::pr
 chk('"your salesperson will confirm the exact price" (the guard\'s own note)', S::promisesFollowUp('Your salesperson will confirm the exact price in a written quotation.'), true);
 chk('"we\'ll get back to you"', S::promisesFollowUp("Thanks! We'll get back to you shortly."), true);
 chk('a question or an answer is not a promise', [S::promisesFollowUp('Which area are you in?'), S::promisesFollowUp('The Starlink Standard kit is a one-time charge.')], [false, false]);
+// Live, 1 Dec 2026: a customer ready to buy, and nobody told.
+chk('live: "I will now hand you over to our sales team… They will reach out to you shortly"', S::promisesFollowUp('Thank you for the details! I will now hand you over to our sales team to finalize your Starlink service. They will reach out to you shortly from +211 923 400 000 to confirm the installation timing.'), true);
+chk('"I\'ll hand you over to our sales team to finalize everything"', S::promisesFollowUp("Once I have this information, I'll hand you over to our sales team to finalize everything!"), true);
+chk('"someone will call you", "our installation team will contact you", "we will be in touch"', [S::promisesFollowUp('Someone from our office will call you tomorrow.'), S::promisesFollowUp('Our installation team will contact you to book the visit.'), S::promisesFollowUp('Thanks, we will be in touch.')], [true, true, true]);
+chk('"they will love it" is not a promise to contact', S::promisesFollowUp('Starlink is great for families: they will love the speed.'), false);
+chk('the bot is told never to settle an installation date itself', str_contains(S::rules(), 'never agree to or confirm an installation day or time yourself'), true);
 
 echo "== outside office hours: the call is promised for when the office opens\n";
 $T = App\Services\Bot\TimeContext::class;

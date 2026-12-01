@@ -111,6 +111,7 @@ class IspSalesTurn
             // their own salesperson's name and number, and that salesperson is told.
             $out = $this->salesperson($tenant, $from, $customerText, $out);
 
+            $this->readyToBuy($tenant, $from, $out);
             $this->alertPromise($tenant, $from, $customerText, $out);
 
             return $out;
@@ -195,13 +196,56 @@ class IspSalesTurn
         BotTrace::log($tenant->id, 'isp', $from, 'isp_promise_alert', $owner ? 'to user ' . $owner->id : 'to owner numbers');
     }
 
+    /**
+     * The customer said yes and is giving what a sale needs, after our message asked for it (ReadyToBuy): their
+     * salesperson — one is given now if they have none — gets a "ready to buy" alert with what they wrote,
+     * whatever words the bot used. Once per customer per 6 hours; it stands in for the follow-up alert this turn.
+     */
+    private function readyToBuy(Tenant $tenant, string $from, string $reply): void
+    {
+        try {
+            $lastOut = \App\Models\Message::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('customer_phone', $from)
+                ->where('direction', 'out')->orderByDesc('id')->first(['id', 'body']);
+            if (! $lastOut || ! ReadyToBuy::askedForDetails((string) $lastOut->body)) {
+                return;
+            }
+            $texts = \App\Models\Message::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('customer_phone', $from)
+                ->where('direction', 'in')->where('id', '>', $lastOut->id)->orderBy('id')->limit(12)->pluck('body')->map(fn ($b) => (string) $b)->all();
+            if (! ReadyToBuy::gives($texts) || ! \Illuminate\Support\Facades\Cache::add("isp_ready:{$tenant->id}:{$from}", 1, now()->addHours(6))) {
+                return;
+            }
+            \Illuminate\Support\Facades\Cache::put("isp_promise:{$tenant->id}:{$from}", 1, now()->addHours(2));   // one alert this turn, not two
+            $owner = app(\App\Services\Sales\SalesOwnership::class)->ownerForEnquiry($tenant, $from);
+            $digits = fn (string $s) => preg_replace('/\D/', '', $s) ?? '';
+            $to = $owner && $digits((string) $owner->phone) !== '' ? [$digits((string) $owner->phone)] : $tenant->ownerAlertNumbers();
+            $now = new \DateTimeImmutable('now', new \DateTimeZone((string) $tenant->setting('timezone', 'Africa/Juba') ?: 'Africa/Juba'));
+            $date = ReadyToBuy::requestedDate($texts, $now);
+            $opens = self::opensAt($tenant);
+            $said = mb_substr(implode(' / ', array_map(fn ($t) => trim(IspQuotePlan::plain($t)), $texts)), 0, 400);
+            $text = "\u{1F6D2} *Ready to buy* — " . CallbackNumber::label($tenant, $from) . "\n"
+                . "They said yes and sent their details: \"{$said}\"\n"
+                . ($date !== null && ReadyToBuy::tooSoon($date, $now) ? "\u{26A0}\u{FE0F} They asked for installation on {$date} (today or past): agree the earliest real date with them.\n" : '')
+                . 'Bot: "' . mb_substr(trim((string) preg_replace('/<<[A-Z_]+.*?>>/s', '', $reply)), 0, 200) . "\"\n"
+                . 'Please call them' . ($opens !== null ? " when the office opens ({$opens}) \u{1F319}" : ' now') . ($owner ? '' : ' (no salesperson yet: please assign one)') . '.';
+            foreach ($to as $n) {
+                \App\Jobs\NotifyOwner::dispatch($tenant->id, $text, (string) $n);
+            }
+            BotTrace::log($tenant->id, 'isp', $from, 'isp_ready_alert', $owner ? 'to user ' . $owner->id : 'to owner numbers');
+        } catch (\Throwable $e) {
+            report($e);
+        }
+    }
+
     /** PURE. Does the reply promise that someone will check, confirm, contact or get back to the customer? */
     public static function promisesFollowUp(string $reply): bool
     {
         $r = mb_strtolower(IspQuotePlan::plain(trim((string) preg_replace('/<<[A-Z_]+.*?>>/s', '', $reply))));
 
         return (bool) preg_match('/\b(i will|i\'ll|we will|we\'ll|let me|our team will|the team will|(?:your|our|the) (?:sales ?person|sales team|team|colleague) will)\b.{0,60}\b(confirm|check|get back|contact|call|reach out|follow up|send you|let you know|prepare)\b'
-            . '|\b(please hold on|hold on a moment|get back to you|confirm (?:it |this |that )?with the team|check with (?:the|our) team)\b/u', $r);
+            . '|\b(please hold on|hold on a moment|get back to you|confirm (?:it |this |that )?with the team|check with (?:the|our) team)\b'
+            // Live, 1 Dec 2026: "I will now hand you over to our sales team… They will reach out to you shortly" alerted nobody.
+            . '|\b(hand(?:ing)? you over|pass(?:ing)? (?:your details|your request|this|you) (?:on )?to|forward(?:ing|ed)? (?:your details|your request|this) to|will be in touch)\b'
+            . '|\b(they|someone|somebody|a salesperson|a member of (?:our|the) team|(?:our|the) sales ?(?:team|person)|our team|(?:our|the) (?:installation|technical) team)(?: from (?:our|the|dishnet) (?:office|team|sales team))?\s+(?:will|shall|is going to)\b.{0,40}\b(reach out|contact|call|get in touch|follow up|confirm|visit)\b/u', $r);
     }
 
     /** PURE. The standing rules for an Internet-provider sales conversation. */
@@ -212,6 +256,7 @@ class IspSalesTurn
             . "- ONLY APPROVED INFORMATION: prices, packages, speeds, installation fees, contract terms, coverage and timelines come ONLY from APPROVED SALES KNOWLEDGE and PRODUCTS. If something is not written there, do not guess and do not use general knowledge about other countries or providers: say their salesperson will confirm it.\n"
             . "- COVERAGE: say a place is covered ONLY if COVERAGE below lists it as covered. Anywhere else, say a site survey is needed to confirm. Never say \"we cover your area\" otherwise.\n"
             . "- Never promise a discount, free installation, a speed, an uptime figure or an installation date that is not written below.\n"
+            . "- INSTALLATION DATE: never agree to or confirm an installation day or time yourself, and never repeat the customer's requested date back as settled. Installation needs a site survey and scheduling: say their salesperson will confirm the earliest installation date with them.\n"
             . "- OFFICE HOURS (sales only; Technical Support keeps its own, see SUPPORT): when CURRENT TIME says \"Open right now: NO\", never say anyone will call, reply or visit now, shortly or today. Say their salesperson will contact them when the office opens, in the exact words of SALES OFFICE NOW (e.g. \"today at 9:00 AM\"). You keep answering their questions meanwhile.\n";
     }
 

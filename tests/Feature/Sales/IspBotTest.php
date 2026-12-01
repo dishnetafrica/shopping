@@ -110,6 +110,36 @@ class IspBotTest extends TestCase
         $this->assertSame('The Mini suits you.', $turn->afterReply($t, '211911000009', 'Which kit?', 'The Mini suits you.'), 'no ask, no change');
     }
 
+    /** Live, 1 Dec 2026: Gatkuoth said yes and gave his details; the bot "handed him over" and nobody was told. */
+    public function test_a_customer_who_gives_their_details_to_buy_alerts_a_salesperson_once(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake([\App\Jobs\NotifyOwner::class]);
+        $t = $this->business('isp');
+        User::create(['tenant_id' => $t->id, 'name' => 'Akol Deng', 'role' => 'sales', 'phone' => '211922000001', 'email' => 'akol' . $t->id . '@t.test', 'password' => 'secret']);
+        $from = '211926033650';
+        $log = fn (string $dir, string $body) => \App\Models\Message::create(['tenant_id' => $t->id, 'customer_phone' => $from, 'instance' => 'x',
+            'direction' => $dir, 'sender' => $dir === 'in' ? 'customer' : 'bot', 'body' => $body]);
+        $log('in', 'Yeah');
+        $log('out', "Great choice! To proceed, I need a few details:\n1. Your full name.\n2. Your phone number.\n3. Your preferred installation date and time.\n4. Your payment method (cash USD, cash SSP, bank transfer, or card).");
+        foreach (['Gatkuoth Nyak Gatkek', '0926033650', 'Gumbo', 'today', 'SSP'] as $b) {
+            $log('in', $b);
+        }
+        $turn = app(IspSalesTurn::class);
+        $reply = 'Thank you for the details! I will now hand you over to our sales team. They will reach out to you shortly.';
+
+        $turn->afterReply($t, $from, 'SSP', $reply);
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\NotifyOwner::class, fn ($j) => $j->to === '211922000001'
+            && str_contains($j->text, 'Ready to buy') && str_contains($j->text, 'Gatkuoth Nyak Gatkek / 0926033650 / Gumbo / today / SSP')
+            && str_contains($j->text, '(today or past): agree the earliest real date'));
+        \Illuminate\Support\Facades\Bus::assertDispatchedTimes(\App\Jobs\NotifyOwner::class, 1);   // not also "promised a follow-up"
+        $this->assertNotNull(\App\Models\CustomerProfile::withoutGlobalScopes()->where('tenant_id', $t->id)->where('phone', $from)->value('owner_user_id'), 'the customer now has a salesperson');
+
+        $log('in', 'Thanks');
+        $turn->afterReply($t, $from, 'Thanks', 'You are welcome!');
+        \Illuminate\Support\Facades\Bus::assertDispatchedTimes(\App\Jobs\NotifyOwner::class, 1);   // once
+        $this->assertStringContainsString('never agree to or confirm an installation day or time yourself', $this->prompt($t));
+    }
+
     public function test_the_guard_keeps_catalogue_and_published_amounts_and_removes_the_rest(): void
     {
         $t = $this->business('isp');
