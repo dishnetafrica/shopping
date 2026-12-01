@@ -51,6 +51,7 @@ echo "== the number to reach a customer on\n";
 chk('a chat number', M::numberFor('211911000001', null, false), ['number' => '211911000001', 'from' => 'chat']);
 chk('a hidden chat: the number WhatsApp gave', M::numberFor('100051800064147', '+211 911 000 002', true)['number'], '211911000002');
 chk('a hidden chat with no number: none', M::numberFor('100051800064147', null, true)['number'], null);
+chk('a chat WhatsApp shows keeps its own number, whatever other number staff typed', M::numberFor('211911000001', '211999999999', false), ['number' => '211911000001', 'from' => 'chat']);
 chk('an old chat never marked hidden, 15 digits: hidden', M::numberFor('100051800064147', null, false)['number'], null);
 chk('13 digits: hidden id', M::looksHidden('1366655242240'), true);
 chk('13 digits from Nigeria: a number', M::looksHidden('2348031234567'), false);

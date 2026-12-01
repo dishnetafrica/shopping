@@ -78,6 +78,8 @@ class MarketingListTest extends TestCase
         $this->wrote('211926134489', 5);                                       // a salesperson's phone
         $this->wrote('211911000007', 5);                                       // opted out
         $this->profile('211911000007', ['marketing_opted_out_at' => now()]);
+        $this->wrote('211911000008', 5);                                       // on the do-not-contact list only
+        DB::table('comm_suppressions')->insert(['tenant_id' => $this->t->id, 'channel' => 'whatsapp', 'address' => '211911000008', 'reason' => 'unsubscribed', 'created_at' => now()]);
 
         $this->actingAs($this->owner);
         $res = $this->get('/api/v1/doc/marketing-list?days=365')->assertOk();
@@ -91,7 +93,7 @@ class MarketingListTest extends TestCase
         $this->assertStringStartsWith(',', $lines[1], 'a customer is never called "Justus" (the salesperson)');
         $this->assertStringContainsString(',3,Justus,QUOTED,"not asked",211911000001', $lines[1]);
         $this->assertStringStartsWith('"Deng Garang",+211911000002,"given (WhatsApp hides the chat number)"', $lines[2]);
-        foreach (['211911000009', '211921443003', '211926134489', '211911000007', '135030215028879'] as $not) {
+        foreach (['211911000009', '211921443003', '211926134489', '211911000007', '211911000008', '135030215028879'] as $not) {
             $this->assertStringNotContainsString($not, $csv, $not);
         }
 

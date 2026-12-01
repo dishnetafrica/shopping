@@ -117,6 +117,7 @@ final class CustomerListCapability implements ProcessCapability
 
         $total = $customers->count();
         $newThisMonth = \App\Services\Sales\SalesOwnership::scopeVisible(BusinessStage::scope(CustomerProfile::where('tenant_id', $t)), $ctx)
+            ->when($own !== [], fn ($q) => $q->whereNotIn('phone', $own))   // the same customers as the list (Codex on #184)
             ->where('created_at', '>=', $now->copy()->startOfMonth())->count();
         $avgOrder = $totalOrders > 0 ? $totalSpend / $totalOrders : 0.0;
 

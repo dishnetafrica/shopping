@@ -63,15 +63,17 @@ class MarketingList
      */
     public static function numberFor(string $chatId, ?string $alt, bool $hidden): array
     {
+        // The chat's own number whenever WhatsApp shows it: alt_phone can be any other contact number staff typed
+        // (Codex on #184). Only a hidden chat takes it — the one number there is to reach them on.
+        if (! $hidden && ! self::looksHidden($chatId)) {
+            return ['number' => $chatId, 'from' => 'chat'];
+        }
         $alt = preg_replace('/\D/', '', (string) $alt) ?? '';
         if (strlen($alt) >= 8) {
-            return ['number' => $alt, 'from' => $hidden || self::looksHidden($chatId) ? 'given (WhatsApp hides the chat number)' : 'given by the customer'];
-        }
-        if ($hidden || self::looksHidden($chatId)) {
-            return ['number' => null, 'from' => 'none: WhatsApp hides it (reply in the chat)'];
+            return ['number' => $alt, 'from' => 'given (WhatsApp hides the chat number)'];
         }
 
-        return ['number' => $chatId, 'from' => 'chat'];
+        return ['number' => null, 'from' => 'none: WhatsApp hides it (reply in the chat)'];
     }
 
     /** PURE. What the customer agreed to. */
@@ -108,6 +110,10 @@ class MarketingList
             $c['last'] = max($c['last'], (string) $a->last_at);
             $chats[$p] = $c;
         }
+        // The authoritative do-not-contact list: an opt-out there counts even when the profile was not stamped (Codex on #184).
+        $suppressed = \Illuminate\Support\Facades\Schema::hasTable('comm_suppressions')
+            ? array_flip(DB::table('comm_suppressions')->where('tenant_id', $t->id)->where('channel', 'whatsapp')->pluck('address')->map(fn ($a) => (string) $a)->all())
+            : [];
         $users = User::where('tenant_id', $t->id)->pluck('name', 'id')->all();
         $staff = OwnNumbers::staffNames($t);
 
@@ -124,12 +130,12 @@ class MarketingList
             }
             foreach ($chunk as $p) {
                 $pr = $profiles[$p] ?? null;
-                if ($pr && $pr->marketing_opted_out_at) {
+                if (($pr && $pr->marketing_opted_out_at) || isset($suppressed[$p])) {
                     continue;
                 }
                 $hidden = isset($hiddenChats[$p]) || Cache::has('wa_lid:' . $p);
                 $num = self::numberFor($p, $pr?->alt_phone, $hidden);
-                if ($num['number'] !== null && isset($own[$num['number']])) {
+                if ($num['number'] !== null && (isset($own[$num['number']]) || isset($suppressed[$num['number']]))) {
                     continue;
                 }
                 if ($reachableOnly && $num['number'] === null) {
