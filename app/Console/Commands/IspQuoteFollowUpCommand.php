@@ -217,7 +217,8 @@ class IspQuoteFollowUpCommand extends Command
             $texts = array_map(fn ($r) => $r[2], array_filter($rows, fn ($r) => ! $r[1]));
             $why = $c['skip'] ?? (ChatFollowUp::notACustomer($texts) ? 'not_a_customer'
                 : ($c['segment'] === 'existing_customer' ? 'support_chat'
-                : (! ChatFollowUp::salesEnquiry($c['segment'], $c['signals']) ? 'no_sales_question' : null)));
+                : ($c['segment'] === 'no_coverage' ? 'no_coverage'                       // never "shall I prepare your quotation?" where we cannot serve them
+                : (! ChatFollowUp::salesEnquiry($c['segment'], $c['signals']) ? 'no_sales_question' : null))));
             // Already a customer, or a deal that is decided: never asked "shall I prepare your quotation?"
             // (live, 20 Nov: "It's all been done. The technician is to come back today").
             $why ??= $this->alreadyDecided($t, $phone);

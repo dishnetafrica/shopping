@@ -44,7 +44,7 @@ final class ChatFollowUp
     public static function rank(?string $segment): int
     {
         return match ($segment) {
-            'hot'                             => 0,
+            'hot', 'large_setup'              => 0,
             'price_changed', 'wanted_cheaper' => 1,
             'warm'                            => 2,
             default                           => 3,
@@ -89,6 +89,7 @@ final class ChatFollowUp
 
         return "Hello{$name}, this is {$me}. " . match ($segment) {
             'hot'            => "I am following up on the {$what} you wanted. Shall I prepare your quotation and arrange the site survey?",
+            'large_setup'    => 'I am following up on the internet for your many users. Shall I call you or visit, so we can size a business setup and send you a custom quotation?',
             'price_changed', 'wanted_cheaper' => "I am following up on your question about {$what}. Would you like me to send you our current options in a quotation so you can compare?",
             'cold'           => 'Thank you for contacting us! Are you looking for internet for your home or for your business? I can help you choose between Starlink and Fiber.',
             default          => "I am following up on the {$what} you asked about. Do you have any other questions, or would you like me to prepare a quotation for you?",
