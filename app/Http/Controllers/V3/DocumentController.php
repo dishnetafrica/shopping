@@ -421,6 +421,30 @@ final class DocumentController extends Controller
         ]);
     }
 
+    /**
+     * GET /api/v1/doc/marketing-list?days=365[&all=1] — everyone who wrote in the last N days (MarketingList), CSV.
+     * Owners and managers only: it is the business's whole contact list. all=1 also lists customers WhatsApp
+     * shows only by a hidden id (no number to call; reply in the chat).
+     */
+    public function marketingList(Request $r)
+    {
+        $user = $r->user();
+        $t = $user?->tenant;
+        if (! $t) {
+            abort(401);
+        }
+        if (! \App\Services\Sales\SalesOwnership::canManage($user)) {
+            abort(403, 'Only an owner or manager can download the marketing list.');
+        }
+        $days = (int) $r->query('days', 365);
+        $rows = app(\App\Services\Crm\MarketingList::class)->rows($t, $days, ! $r->boolean('all'));
+
+        return response(\App\Services\Crm\MarketingList::csv($rows), 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="Marketing-list-' . max(1, min(\App\Services\Crm\MarketingList::MAX_DAYS, $days)) . 'd-' . now()->format('Ymd') . '.csv"',
+        ]);
+    }
+
     /** GET /api/v1/doc/lpo/{id} — branded Local Purchase Order (LPO). */
     public function lpo(Request $r, int $id)
     {

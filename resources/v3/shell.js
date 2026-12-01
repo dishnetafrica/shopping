@@ -3209,6 +3209,9 @@ async function qbSubmit(){
 /* ================= LIST / DIRECTORY WORKSPACE ================= */
 let TBL = { cols:[], rows:[], filters:[], fval:{}, sort:null, dir:1, q:'', dateKey:null, dateLabel:'Created', totals:[], from:'', to:'', page:1, pageSize:15, cur:'UGX' };
 function cellVal(c){ return (c && typeof c==='object') ? (c.value!=null?c.value:'') : (c!=null?c:''); }
+// A cell's second line. Only an object cell has one: a plain string cell's .sub is String.prototype.sub, a
+// function, which the CSV export printed as "function sub() { [native code] }" (DishNet, 1 Dec 2026).
+function cellSub(c){ return (c && typeof c==='object' && c.sub!=null && typeof c.sub!=='function') ? String(c.sub) : ''; }
 function cellSort(c){ if(c && typeof c==='object') return c.sort!=null?c.sort:(c.value!=null?c.value:''); return c!=null?c:''; }
 function renderList(p){
   const o=p.object||{}; const cap=(p.meta&&p.meta.capability)||CUR.key; const tb=p.table||{};
@@ -3263,7 +3266,7 @@ function exportTblCsv(){
   const cols=TBL.cols.filter(c=>c.key&&c.type!=='action');
   const escCsv=v=>{ v=String(v==null?'':v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
   let csv='\uFEFF'+cols.map(c=>escCsv(c.label||c.key)).join(',')+'\n';  // BOM so Excel reads UTF-8
-  rows.forEach(r=>{ csv+=cols.map(c=>{ const v=r[c.key]; let s=String(cellVal(v)); if(v&&v.sub) s+=' — '+v.sub; return escCsv(s); }).join(',')+'\n'; });
+  rows.forEach(r=>{ csv+=cols.map(c=>{ const v=r[c.key]; let s=String(cellVal(v)); if(cellSub(v)) s+=' — '+cellSub(v); return escCsv(s); }).join(',')+'\n'; });
   const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
   const url=URL.createObjectURL(blob); const a=document.createElement('a');
   a.href=url; a.download=(TBL.capKey||'export')+'-'+new Date().toISOString().slice(0,10)+'.csv';
@@ -3276,7 +3279,7 @@ function sortBy(k){ if(TBL.sort===k){ TBL.dir=-TBL.dir; } else { TBL.sort=k; TBL
 function tblFiltered(){
   let rows=TBL.rows.slice();
   const q=(TBL.q||'').trim().toLowerCase();
-  if(q) rows=rows.filter(r=>TBL.cols.some(c=>{const v=r[c.key]; return String(cellVal(v)).toLowerCase().includes(q) || (v&&v.sub&&String(v.sub).toLowerCase().includes(q));}));
+  if(q) rows=rows.filter(r=>TBL.cols.some(c=>{const v=r[c.key]; return String(cellVal(v)).toLowerCase().includes(q) || cellSub(v).toLowerCase().includes(q);}));
   Object.keys(TBL.fval||{}).forEach(k=>{ const v=TBL.fval[k]; if(v && v!=='All') rows=rows.filter(r=>cellVal(r[k])===v); });
   if(TBL.dateKey){
     const f=TBL.from?Math.floor(Date.parse(TBL.from)/1000):null;
@@ -3297,7 +3300,7 @@ function tblCardsHtml(pageRows){
   for(var j=cols.length-1;j>0;j--){ var c2=cols[j]; if(c2!==titleCol&&c2!==badgeCol&&c2!==actCol&&(c2.align==='right'||c2.money||c2.type==='strong')){ amtCol=c2; break; } }
   var subCols=cols.filter(function(c){ return c!==titleCol&&c!==badgeCol&&c!==actCol&&c!==amtCol&&c.key; });
   return '<div class="dtc-list">'+pageRows.map(function(r){
-    var tv=r[titleCol.key], isAv=titleCol.type==='avatar', name=esc(cellVal(tv)), tsub=(tv&&tv.sub)?esc(tv.sub):'';
+    var tv=r[titleCol.key], isAv=titleCol.type==='avatar', name=esc(cellVal(tv)), tsub=esc(cellSub(tv));
     var av=''; if(isAv){ var img=(tv&&tv.image)||''; av = img
       ? '<div class="dtc-av" style="background-image:url(\''+esc(img)+'\')"></div>'
       : '<div class="dtc-av" style="background:'+avColor(cellVal(tv))+'">'+esc(initials(cellVal(tv)))+'</div>'; }
@@ -3464,7 +3467,7 @@ document.addEventListener('keydown',e=>{ if(e.key==='Escape' && TBL && TBL.selec
   && !document.querySelector('.mwrap,.modal,[data-modal-open]')){ tselClear(); } });
 function cellHtml(c,col){
   const align=col.align==='right'?' num':'';
-  if(col.type==='avatar'){ const nm=cellVal(c), sub=(c&&c.sub)||'', img=(c&&c.image)||'';
+  if(col.type==='avatar'){ const nm=cellVal(c), sub=cellSub(c), img=(c&&c.image)||'';
     const av = img ? '<div class="av-s" style="background:#eef0f3;background-image:url(\''+esc(img)+'\');background-size:cover;background-position:center"></div>' : '<div class="av-s" style="background:'+avColor(nm)+'">'+initials(nm)+'</div>';
     return '<td><div class="cellflex">'+av+'<div><div class="prim">'+esc(nm)+'</div>'+(sub?'<div class="mut">'+esc(sub)+'</div>':'')+'</div></div></td>'; }
   if(col.type==='strong'){ return '<td class="prim'+align+'">'+esc(cellVal(c))+'</td>'; }
