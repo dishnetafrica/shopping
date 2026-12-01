@@ -119,4 +119,33 @@ class LateArrivalTest extends TestCase
             strpos($job, '$reply = \App\Services\WhatsApp\LateArrival::apologise($reply);'));
         $this->assertStringContainsString("'out', 'human', \$txt, null, null, \$typedAt)", $job);
     }
+
+    public function test_ai_and_n8n_replies_to_a_late_message_get_one_apology_first(): void
+    {
+        $t = $this->business();
+        $gw = new class implements \App\Contracts\WhatsAppGateway {
+            public array $sent = [];
+            public function sendText(string $i, string $to, string $m, ?array $q = null): array { $this->sent[] = [$to, $m]; return []; }
+            public function sendImage(string $i, string $to, string $m, string $c = ''): array { return []; }
+            public function markRead(string $i, string $id): void {}
+            public function parseIncoming(array $payload): ?array { return null; }
+            public function fetchContacts(string $i): array { return []; }
+        };
+        $convo = \App\Models\Conversation::create(['tenant_id' => $t->id, 'customer_phone' => '211911000001', 'instance' => $t->whatsapp_instance, 'state' => [], 'cart' => []]);
+        $job = new ProcessIncomingMessage($t->id, 'evolution', ['instance' => $t->whatsapp_instance, 'from' => '211911000001']);
+        $apologise = new \ReflectionMethod($job, 'lateApology');
+        $apologise->setAccessible(true);
+
+        $apologise->invoke($job, $t, $gw, $convo, '211911000001');
+        $apologise->invoke($job, $t, $gw, $convo, '211911000001');   // the next message of the same late batch
+        $this->assertSame([['211911000001', 'Sorry for our late reply.']], $gw->sent, 'once, not for every late message');
+        $this->assertSame(1, Message::where('customer_phone', '211911000001')->where('body', 'Sorry for our late reply.')->count(), 'and it shows in the chat');
+
+        // Wired before both brains that send their own replies (Codex on #183), and measured at the webhook.
+        $src = file_get_contents(app_path('Jobs/ProcessIncomingMessage.php'));
+        $this->assertLessThan(strpos($src, '$ok = app(\App\Services\Bot\AiBrain::class)->handle('), strpos($src, '$this->lateApology($tenant, $gateway, $convo, $from);   // the AI brain'));
+        $n8n = strpos($src, '$this->forwardToN8n($tenant, $convo, $from, (string) $this->incoming[\'text\'], $trace);');
+        $this->assertSame('$this->lateApology($tenant, $gateway, $convo, $from);', trim(substr($src, strrpos(substr($src, 0, $n8n), '$this->lateApology'), 54)));
+        $this->assertStringContainsString("LateArrival::lateBy(\$sentAt, (int) (\$this->incoming['t_recv'] ?? time()))", $src);
+    }
 }
