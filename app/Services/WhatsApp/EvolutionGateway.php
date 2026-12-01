@@ -407,6 +407,8 @@ class EvolutionGateway implements WhatsAppGateway
             'loc_name'  => $locName !== null ? (string) $locName : null,
             'loc_address' => $locAddr !== null ? (string) $locAddr : null,
             'messageId' => (string) data_get($msg, 'key.id', ''),
+            // When the customer sent it (WhatsApp's own stamp): how late the line passed it on (LateArrival).
+            'sent_at'   => \App\Services\WhatsApp\LateArrival::seconds(data_get($msg, 'messageTimestamp')),
             'from_me'         => $fromMe,
             'is_status_post'  => $statusOffer,
             'is_forwarded'    => $isForwarded,

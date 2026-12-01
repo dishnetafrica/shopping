@@ -216,7 +216,9 @@ class ProcessIncomingMessage implements ShouldQueue
                 }
                 $convo->last_message_at = now();
                 $convo->save();
-                MessageLog::record($this->tenantId, $this->incoming['from'], $this->incoming['instance'], 'out', 'human', $txt);
+                // When it was really typed: a late line delivers it late too (the late-reply guard reads it).
+                $typedAt = isset($this->incoming['sent_at']) ? ['sent_at' => (int) $this->incoming['sent_at']] : [];
+                MessageLog::record($this->tenantId, $this->incoming['from'], $this->incoming['instance'], 'out', 'human', $txt, null, null, $typedAt);
                 BotTrace::log($this->tenantId, (string) ($this->incoming['trace'] ?? $mid), (string) $this->incoming['from'],
                     'manual_takeover', $pauseOnReply ? (($isNudge ? 'nudge' : 'takeover') . ' — bot paused ' . $mins . 'm') : 'logged — AI stays on (takeover-on-reply off)');
             }
@@ -484,6 +486,19 @@ class ProcessIncomingMessage implements ShouldQueue
         if ((int) (is_array($convo->state) ? ($convo->state['human_until'] ?? 0) : 0) > time()) {
             BotTrace::log($this->tenantId, $trace, $from, 'skipped', 'owner is handling this chat (recent manual reply)');
             return;
+        }
+
+        // Reached us late (1 Dec 2026: the line passed messages on 18 hours late). Answered by hand since the
+        // customer sent it: the bot stays quiet. Otherwise it answers, starting with an apology for the delay.
+        $lateApology = false;
+        $sentAt = isset($this->incoming['sent_at']) ? (int) $this->incoming['sent_at'] : null;
+        $lateBy = \App\Services\WhatsApp\LateArrival::lateBy($sentAt, time());
+        if (\App\Services\WhatsApp\LateArrival::late($lateBy)) {
+            if (app(\App\Services\WhatsApp\LateReplyGuard::class)->answeredByHand($this->tenantId, $from, (int) $sentAt)) {
+                BotTrace::log($this->tenantId, $trace, $from, 'skipped', 'arrived ' . \App\Services\WhatsApp\LateArrival::human((int) $lateBy) . ' late, already answered by hand');
+                return;
+            }
+            $lateApology = true;
         }
 
         // ---- Facebook-ad awareness (gated, best-effort — NEVER breaks the bot) ----------
@@ -1178,6 +1193,9 @@ class ProcessIncomingMessage implements ShouldQueue
             BotTrace::log($this->tenantId, $trace, $from, 'img_skip', 'image send: ' . $e->getMessage());
         }
 
+        if ($lateApology) {
+            $reply = \App\Services\WhatsApp\LateArrival::apologise($reply);
+        }
         $tSend = microtime(true);
         try {
             $gateway->sendText($tenant->whatsapp_instance, $this->incoming['from'], $reply);

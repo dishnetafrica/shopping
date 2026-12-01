@@ -58,6 +58,8 @@ class WebhookController
 
         \App\Support\BotTrace::log($tenant->id, $trace, $incoming['from'], 'queued');
         $incoming['t_recv'] = microtime(true);   // for end-to-end latency logging
+        // A line passing messages on late (1 Dec 2026: 18 hours) is reported within minutes, not found a day later.
+        app(\App\Services\WhatsApp\LateReplyGuard::class)->arrived($tenant, $incoming, time());
 
         // Travel Vertical (M1): TRAVEL TENANTS ONLY. A customer's photo or document could be a
         // passport, so before the message is queued: the attachment's bytes and the key that could

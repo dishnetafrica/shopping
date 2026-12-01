@@ -148,4 +148,9 @@ class SalesHarnessTest extends TestCase
     {
         $this->harness('line_health.php');
     }
+
+    public function test_a_message_that_reached_us_late_is_reported_and_answered_with_an_apology_or_not_at_all(): void
+    {
+        $this->harness('late_arrival.php');
+    }
 }
