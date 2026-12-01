@@ -58,7 +58,11 @@ final class CustomerListCapability implements ProcessCapability
 
         // v4.60 — the directory lists customers. Discovered businesses share this table and get
         // their own screen; mixed in here they would bury the 676 people who actually buy.
+        // Internet providers: the business's own lines and its people's phones are not customers (1 Dec 2026).
+        $isp = \App\Services\Sales\SalesOwnership::enabled($ctx->tenant);
+        $own = $isp ? \App\Services\Crm\OwnNumbers::for($ctx->tenant) : [];
         $customers = \App\Services\Sales\SalesOwnership::scopeVisible(BusinessStage::scope(CustomerProfile::where('tenant_id', $t)), $ctx)   // Sales team: mine + unassigned
+            ->when($own !== [], fn ($q) => $q->whereNotIn('phone', $own))
             ->orderBy('name')
             ->limit(self::MAX_ROWS)
             ->get();
@@ -90,7 +94,8 @@ final class CustomerListCapability implements ProcessCapability
             if ($isActive) { $activeCount++; }
             $status = $orders === 0 ? 'New' : ($isActive ? 'Active' : 'Dormant');
 
-            $location = trim(implode(', ', array_filter([(string) $c->city, (string) $c->country]))) ?: (string) ($c->address ?: '—');
+            $location = trim(implode(', ', array_filter([(string) $c->city, (string) $c->country]))) ?: (string) ($c->address
+                ?: ($isp ? (string) data_get($c->facts, \App\Services\Relationship\IspMemory::SITE, '') : '') ?: '—');   // where the service is wanted
 
             $rows[] = [
                 'id'         => ['value' => (string) $c->id, 'sort' => (int) $c->id],
@@ -150,10 +155,13 @@ final class CustomerListCapability implements ProcessCapability
                     ['label' => 'Export PDF', 'method' => 'GET', 'endpoint' => '/papi/export/customers?format=pdf'],
                 ],
             ])
-            ->actions([
+            ->actions(array_merge([
                 ['key' => 'add_customer', 'label' => 'New customer', 'method' => 'POST', 'endpoint' => '/api/v1/workspace/customers/_/add_customer', 'actor' => 'human', 'tone' => 'primary', 'schema' => self::formSchema()],
                 ['key' => 'export', 'label' => 'Export', 'method' => 'GET', 'endpoint' => '/api/v1/workspace/customers', 'actor' => 'human', 'tone' => 'default', 'icon' => 'export'],
-            ])
+            ], ($isp && \App\Services\Sales\SalesOwnership::canManage($ctx->user)) ? [
+                // Everyone who wrote in the last year, with the number to reach them on and what they asked about.
+                ['key' => 'marketing_list', 'label' => 'Marketing list (last 12 months)', 'href' => '/api/v1/doc/marketing-list?days=365', 'actor' => 'human', 'tone' => 'default', 'icon' => 'export'],
+            ] : []))
             ->meta(['capability' => 'customers', 'ttl' => 60, 'permissions' => ['menu:customers'], 'note' => 'Segment column omitted — not in the frozen schema; add a nullable customer_profiles.segment field to populate it.']);
     }
 

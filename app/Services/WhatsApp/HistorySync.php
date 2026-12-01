@@ -142,7 +142,9 @@ class HistorySync
             }
             $contacts++;
             $name = trim((string) (data_get($ch, 'pushName') ?? data_get($ch, 'name') ?? ''));
-            if (preg_match('/\p{L}/u', $name)) {
+            // A real name only: a chat's name can be our own account's (1 Dec 2026: customers named after the salesperson).
+            if (\App\Services\Crm\CustomerName::acceptable($name, \App\Services\Crm\OwnNumbers::staffNames($t), (string) $t->name)
+                && ! in_array($phone, \App\Services\Crm\OwnNumbers::for($t), true)) {
                 $cp = CustomerProfile::withoutGlobalScopes()->firstOrNew(['tenant_id' => $t->id, 'phone' => $phone]);
                 if (! $cp->name) {
                     $cp->name = mb_substr($name, 0, 120);

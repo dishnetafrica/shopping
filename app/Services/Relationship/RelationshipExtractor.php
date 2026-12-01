@@ -104,7 +104,11 @@ class RelationshipExtractor
 
         // identity: fill EMPTY columns only (never overwrite what a human typed)
         $cn = trim((string) ($cust['customer_name'] ?? ''));
-        if ($cn !== '' && ! trim((string) $profile->name)) $profile->name = mb_substr($cn, 0, 120);
+        // Only a real name: never the salesperson they greeted, the business, "brother", or this prompt's own words (1 Dec 2026).
+        if ($cn !== '' && ! trim((string) $profile->name)
+            && \App\Services\Crm\CustomerName::acceptable($cn, \App\Services\Crm\OwnNumbers::staffNames($tenant), (string) $tenant->name)) {
+            $profile->name = mb_substr($cn, 0, 120);
+        }
         $sa = trim((string) ($cust['shop_area'] ?? ''));
         // Internet providers: where the SERVICE is wanted is its own fact, the latest place they gave — the
         // record's address stays what a person typed (Codex on #179).

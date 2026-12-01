@@ -153,4 +153,9 @@ class SalesHarnessTest extends TestCase
     {
         $this->harness('late_arrival.php');
     }
+
+    public function test_customer_names_numbers_and_the_marketing_list_are_ones_a_business_can_use(): void
+    {
+        $this->harness('customer_data.php');
+    }
 }
