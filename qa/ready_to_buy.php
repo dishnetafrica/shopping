@@ -24,6 +24,9 @@ $live = ['Gatkuoth Nyak Gatkek', '0926033650', 'Gumbo', '1st December', 'SSP', '
 chk('live: their details, in six messages', R::gives($live), true);
 chk('a plain "no" is not an answer', [R::gives(['No']), R::gives(['not now']), R::gives(["I'm not ready"])], [false, false, false]);
 chk('"No bank card" among details is still an answer', R::gives(['Deng', 'No bank card']), true);
+chk('turned down, in many words (Codex on #186)', [R::gives(['No thanks']), R::gives(['No, thank you']), R::gives(['Maybe later']), R::gives(["I'll think about it"]), R::gives(['Let me discuss with my wife first']), R::gives(['Not interested anymore']), R::gives(['too expensive for me'])], [false, false, false, false, false, false, false]);
+chk('details then "I changed my mind" is not ready to buy', R::gives(['Deng', 'Munuki', 'sorry I changed my mind']), false);
+chk('"Nyakuoth" or "Nov 5th" are not a "no"', [R::gives(['Nyakuoth Deng', 'Gudele']), R::gives(['Nov 5th', 'cash'])], [true, true]);
 chk('nothing written', R::gives(['', '  ']), false);
 
 echo "== the installation date they asked for\n";

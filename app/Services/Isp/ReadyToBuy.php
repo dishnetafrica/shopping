@@ -23,7 +23,11 @@ final class ReadyToBuy
         'location' => '/\b(?:exact |your )?(?:location|address)\b|\bwhere (?:exactly )?(?:are you|is the site)\b/u',
     ];
 
-    private const NO = '/^(?:no|nope|not now|later|not yet|maybe later|i(?:\'| a)?m not (?:ready|sure|interested)|stop|cancel)\b[\s.!]*$/u';
+    /** Their first answer turns it down ("No", "No thanks", "Maybe later", "I'll think about it"…) — Codex on #186. */
+    private const DECLINE_FIRST = '/^(?:no(?:pe)?(?:[\s,.!]+(?:thanks?|thank you|sorry|not now|not yet|i\'?m good))*[\s.!]*$|no,? thanks?\b|no,? thank you|not (?:now|yet|today|interested|ready)|maybe (?:later|another time|next)|later\b|i(?:\'ll| will| would| need to) (?:think|consider|let you know)|let me (?:think|check|consult|discuss)|i(?:\'m| am) not (?:ready|sure|interested)|too expensive|i changed my mind|cancel|stop\b|i don\'?t (?:want|need))/u';
+
+    /** Anywhere in what they wrote: they do not want it after all. */
+    private const DECLINE_ANY = '/\b(not interested|changed my mind|cancel(?:led)? (?:it|the order|my order)|i don\'?t want (?:it|to)|no,? thanks|no,? thank you)\b/u';
 
     private const MONTHS = ['jan' => 1, 'feb' => 2, 'mar' => 3, 'apr' => 4, 'may' => 5, 'jun' => 6, 'jul' => 7, 'aug' => 8, 'sep' => 9, 'oct' => 10, 'nov' => 11, 'dec' => 12];
 
@@ -50,7 +54,7 @@ final class ReadyToBuy
         if (! $texts) {
             return false;
         }
-        if (count($texts) === 1 && preg_match(self::NO, mb_strtolower($texts[0]))) {
+        if (preg_match(self::DECLINE_FIRST, mb_strtolower($texts[0])) || preg_match(self::DECLINE_ANY, mb_strtolower(implode(' ', $texts)))) {
             return false;
         }
 
