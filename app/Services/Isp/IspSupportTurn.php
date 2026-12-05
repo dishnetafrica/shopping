@@ -119,10 +119,13 @@ class IspSupportTurn
     /** The support engineers' WhatsApp numbers (setting support_alert_phone), else the owner alert numbers. */
     public static function engineers(Tenant $tenant): array
     {
-        $raw = (string) $tenant->setting('support_alert_phone', '');
-        $nums = array_values(array_unique(array_filter(array_map(fn ($n) => preg_replace('/\D/', '', $n) ?? '', preg_split('/[,\s;]+/', $raw) ?: []), fn ($n) => strlen($n) >= 8)));
+        return self::numbers((string) $tenant->setting('support_alert_phone', '')) ?: $tenant->ownerAlertNumbers();
+    }
 
-        return $nums ?: $tenant->ownerAlertNumbers();
+    /** PURE. Numbers typed as "+211 955 000 001, 211955000002": split on commas, semicolons and new lines only. */
+    public static function numbers(string $raw): array
+    {
+        return array_values(array_unique(array_filter(array_map(fn ($n) => preg_replace('/\D/', '', $n) ?? '', preg_split('/[,;\r\n]+/', $raw) ?: []), fn ($n) => strlen($n) >= 8)));
     }
 
     public function afterReply(Tenant $tenant, string $from, string $customerText, string $reply): string

@@ -46,6 +46,10 @@ chk('quotes the customer and the bot', [str_contains($a, 'Customer: "my internet
 $b = S::alertText('DishNet', '+211926000111', 'hello?', null, 'Our support team will call you.');
 chk('without the hidden line: no empty fields', [str_contains($b, 'Service:'), str_contains($b, 'Problem:'), str_contains($b, 'Customer: "hello?"')], [false, false, true]);
 
+echo "== the engineers' numbers\n";
+chk('written with spaces, commas, semicolons, new lines', S::numbers("+211 955 000 001, 211955000002\n0955 000 003; 12;211955000002"), ['211955000001', '211955000002', '0955000003']);
+chk('none', S::numbers(''), []);
+
 echo "== the rules the model is given\n";
 foreach (['ONE question at a time', 'FIX ONLY WITH APPROVED STEPS', 'ask for a password', 'promise a refund, credit', 'CUSTOMER ACCOUNT FACTS', 'never prepare a quotation here', '<<ESCALATE', 'outrank every rule above, including SUPPORT', 'never send the customer to another support number'] as $p) {
     chk("rules say: {$p}", str_contains(S::RULES, $p), true);
