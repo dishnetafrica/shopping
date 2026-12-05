@@ -177,7 +177,9 @@ final class SettingsCapability implements ProcessCapability
             ], 'link' => null], $lines),
             'empty' => 'No WhatsApp number yet — use “Connect WhatsApp”.'];
         $sellers = app(\App\Services\Sales\SalesOwnership::class)->salespeople($t);
-        $ownerCombo = 'combo:' . implode('|', array_merge(['The business'], array_map(fn ($u) => $u->id . ' — ' . $u->name, $sellers)));
+        // An Internet provider can make one of its numbers the Technical support line (answered by the support bot).
+        $supportChoice = \App\Support\Vertical::of($t) === \App\Support\Vertical::ISP ? [\App\Services\WhatsApp\WhatsAppLines::SUPPORT_CHOICE] : [];
+        $ownerCombo = 'combo:' . implode('|', array_merge(['The business'], $supportChoice, array_map(fn ($u) => $u->id . ' — ' . $u->name, $sellers)));
         $lineCombo = 'combo:' . implode('|', array_map(fn ($l) => $l['instance'] . ' — ' . ($l['number'] !== '' ? '+' . $l['number'] : 'not linked') . ' (' . $l['owner'] . ')', $lines));
         $addNumber = ['key' => 'wa_add_number', 'label' => 'Add a WhatsApp number', 'method' => 'POST', 'endpoint' => $ep . '/wa_add_number', 'actor' => 'human', 'tone' => 'default',
             'schema' => ['number' => 'text', 'label' => 'text', 'belongs_to' => $ownerCombo],
@@ -373,11 +375,12 @@ final class SettingsCapability implements ProcessCapability
         $lines = app(\App\Services\WhatsApp\WhatsAppLines::class);
         $W = \App\Services\WhatsApp\WhatsAppLines::class;
         $instance = trim((string) strtok((string) ($input['line'] ?? ''), ' '));
+        $support = \App\Support\Vertical::of($ctx->tenant) === \App\Support\Vertical::ISP && $W::isSupportChoice($input['belongs_to'] ?? null);
 
         return match ($action) {
-            'wa_add_number' => $lines->add($ctx->tenant, (string) ($input['number'] ?? ''), (string) ($input['label'] ?? ''), $W::pickedId($input['belongs_to'] ?? null)),
+            'wa_add_number' => $lines->add($ctx->tenant, (string) ($input['number'] ?? ''), (string) ($input['label'] ?? ''), $W::pickedId($input['belongs_to'] ?? null), $support),
             'wa_new_code' => $lines->newCode($ctx->tenant, $instance),
-            'wa_line_owner' => $lines->setOwner($ctx->tenant, $instance, $W::pickedId($input['belongs_to'] ?? null)),
+            'wa_line_owner' => $lines->setOwner($ctx->tenant, $instance, $W::pickedId($input['belongs_to'] ?? null), $support),
             default => ['ok' => false, 'error' => 'unknown_action'],
         };
     }

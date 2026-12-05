@@ -168,7 +168,10 @@ class IspQuoteFollowUpCommand extends Command
     private function chats(Tenant $t, WhatsAppManager $wa, SalesOwnership $owners, array $skip, int $cap, int $usedToday, $quotes): void
     {
         $digits = fn ($p) => preg_replace('/\D/', '', (string) $p) ?? '';
-        $live = fn ($q) => $q->whereNull('meta')->orWhereNull('meta->imported');
+        // Chats on the Technical support number are support, not sales: never chased with a sales follow-up.
+        $supportLines = \App\Models\WhatsappChannel::supportInstances((int) $t->id);
+        $live = fn ($q) => $q->where(fn ($w) => $w->whereNull('meta')->orWhereNull('meta->imported'))
+            ->when($supportLines, fn ($w) => $w->where(fn ($i) => $i->whereNull('instance')->orWhereNotIn('instance', $supportLines)));
         $quoteOf = [];
         foreach ($quotes as $q) {
             $quoteOf[$digits($q->customer_phone)] ??= $q;    // newest open quotation per customer

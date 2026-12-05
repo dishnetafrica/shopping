@@ -14,8 +14,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class WhatsappChannel extends Model
 {
     protected $fillable = [
-        'tenant_id', 'instance', 'number', 'driver', 'label', 'is_primary', 'active', 'owner_user_id',
+        'tenant_id', 'instance', 'number', 'driver', 'label', 'is_primary', 'active', 'owner_user_id', 'purpose',
     ];
+
+    /** A Technical Support number: answered as support (IspSupportTurn), never as sales. */
+    public const PURPOSE_SUPPORT = 'support';
 
     protected $casts = [
         'is_primary' => 'boolean',
@@ -46,6 +49,23 @@ class WhatsappChannel extends Model
         if ($instance === '' || ! $hasColumn) return null;
         $id = static::query()->where('tenant_id', $tenantId)->where('instance', $instance)->where('active', true)->value('owner_user_id');
         return $id ? (int) $id : null;
+    }
+
+    /** Is this the business's Technical Support number? False before the column exists. */
+    public static function isSupport(int $tenantId, string $instance): bool
+    {
+        return $instance !== '' && in_array($instance, self::supportInstances($tenantId), true);
+    }
+
+    /** @return list<string> the business's active support numbers (instances). */
+    public static function supportInstances(int $tenantId): array
+    {
+        static $hasColumn = null;
+        $hasColumn ??= \Illuminate\Support\Facades\Schema::hasColumn('whatsapp_channels', 'purpose');
+        if (! $hasColumn) return [];
+
+        return static::query()->where('tenant_id', $tenantId)->where('active', true)->where('purpose', self::PURPOSE_SUPPORT)
+            ->pluck('instance')->map(fn ($i) => (string) $i)->all();
     }
 
         /** True when this instance is an active channel of the given tenant (reply-on-same-number guard). */

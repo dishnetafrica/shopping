@@ -119,6 +119,7 @@ class AiBrain
             : ['role' => 'user', 'content' => $modelText];
 
         $planning = (bool) $tenant->setting('ai_planning', false);
+        $supportLine = \App\Services\Isp\IspSupportTurn::isSupportLine($tenant, (string) ($convo->instance ?? ''));
         // The photo block goes LAST in the system message, right before the conversation: it is about
         // the message being answered right now, and must outrank the general catalogue knowledge.
         $photoBlock = $photoMatch
@@ -128,7 +129,8 @@ class AiBrain
             .\App\Services\Relationship\ProfileContext::block($tenant, $from)
             // Internet providers: WhatsApp hides this customer's number — ask for one to call them on.
             // …the exact words for when the sales office opens, when it is closed; and who their salesperson is.
-            .(\App\Support\Vertical::of($tenant) === \App\Support\Vertical::ISP ? \App\Services\Isp\IspSalesTurn::contactBlock($tenant, $from) . \App\Services\Isp\IspSalesTurn::openingBlock($tenant) . \App\Services\Isp\IspSalesTurn::salesBlock($tenant, $from) : '')
+            // On the Technical Support number there is no salesperson to hand to: no sales block.
+            .(\App\Support\Vertical::of($tenant) === \App\Support\Vertical::ISP ? \App\Services\Isp\IspSalesTurn::contactBlock($tenant, $from) . \App\Services\Isp\IspSalesTurn::openingBlock($tenant) . ($supportLine ? '' : \App\Services\Isp\IspSalesTurn::salesBlock($tenant, $from)) : '')
             // Travel Vertical (M1): TRAVEL TENANTS ONLY — the customer's stored trip and earlier trips.
             .($isTravel ? app(\App\Services\Travel\Conversation\TravelTurn::class)->contextBlock($tenant, $convo, $from, $channel) : '')
             .$this->outstandingQuoteBlock($tenant, $from)
@@ -136,7 +138,10 @@ class AiBrain
             // Retrieval: products matching THIS message, pulled from the whole catalogue so nothing is
             // hidden by the static list's alphabetical cap. Goes right before the photo/context blocks.
             .$this->relevantProductsBlock($tenant, $text)
-            .$photoBlock]], $prior, [$current]);
+            .$photoBlock
+            // Internet provider's Technical Support number (DishNet, 5 Dec 2026): the support rules and the
+            // customer's CRM account facts go last, so they outrank the sales instructions above.
+            .($supportLine ? app(\App\Services\Isp\IspSupportTurn::class)->promptBlock($tenant, $from) : '')]], $prior, [$current]);
 
         // 3. call OpenAI (per-tenant key override, else the global CloudBSS key). Images need a
         //    vision model — fall back to gpt-4o-mini (vision-capable) if one isn't configured.
@@ -245,7 +250,10 @@ class AiBrain
         }
         // Internet providers: no amount that is not a catalogue price or in the published Sales Brain,
         // and no coverage claim for a place not published as covered (IspReplyGuard).
-        if (\App\Support\Vertical::of($tenant) === \App\Support\Vertical::ISP) {
+        // On the Technical Support number: the same guard, no quotation marker, and an engineer is alerted.
+        if ($supportLine) {
+            $reply = app(\App\Services\Isp\IspSupportTurn::class)->afterReply($tenant, $from, $text, $reply);
+        } elseif (\App\Support\Vertical::of($tenant) === \App\Support\Vertical::ISP) {
             $reply = app(\App\Services\Isp\IspSalesTurn::class)->afterReply($tenant, $from, $text, $reply);
         }
 
@@ -266,7 +274,7 @@ class AiBrain
         // made only through IspAutoQuote below (catalogue prices, sent from the customer's salesperson).
         // Accepting a quotation (acceptQuote above) still works. Any other order marker is removed.
         $shop = $retail && \App\Support\Vertical::of($tenant) !== \App\Support\Vertical::ISP;
-        if ($retail && ! $shop) {
+        if ($retail && ! $shop && ! $supportLine) {
             // Internet provider (DishNet, 17 Nov 2026): once the customer has chosen, the model writes a
             // <<QUOTE>> line and IspAutoQuote sends a catalogue-priced quotation from their salesperson
             // (or hands the request to the salesperson when it cannot). Every other marker is removed.
