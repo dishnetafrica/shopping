@@ -64,6 +64,14 @@ class WhatsAppLines
     /** The "Belongs to" choice for an Internet provider's Technical Support number (answered by the support bot). */
     public const SUPPORT_CHOICE = 'Technical support';
 
+    /** The support bot is part of the AI assistant: other bot modes would answer the number as sales (Codex on #188). */
+    public const SUPPORT_NEEDS_AI = 'The Technical support number is answered by the AI assistant: set Bot mode to AI first (Settings → WhatsApp & bot).';
+
+    private static function supportNeedsAi(Tenant $t, bool $support): bool
+    {
+        return $support && (string) $t->setting('bot_mode', 'auto') !== 'ai';
+    }
+
     /** PURE. Did the owner choose the Technical Support number? */
     public static function isSupportChoice(?string $choice): bool
     {
@@ -74,6 +82,9 @@ class WhatsAppLines
     public function add(Tenant $t, string $number, string $label, ?int $ownerId, bool $support = false): array
     {
         $digits = preg_replace('/\D/', '', $number) ?? '';
+        if (self::supportNeedsAi($t, $support)) {
+            return ['ok' => false, 'message' => self::SUPPORT_NEEDS_AI];
+        }
         if (strlen($digits) < 9) {
             return ['ok' => false, 'message' => 'Enter the full WhatsApp number with the country code, e.g. 211921443004.'];
         }
@@ -139,6 +150,9 @@ class WhatsAppLines
             return ['ok' => false, 'message' => 'Choose one of your numbers.'];
         }
         if ($support) {
+            if (self::supportNeedsAi($t, true)) {
+                return ['ok' => false, 'message' => self::SUPPORT_NEEDS_AI];
+            }
             if ($c->is_primary) {
                 return ['ok' => false, 'message' => 'The main number takes new customers: choose another number for technical support.'];
             }

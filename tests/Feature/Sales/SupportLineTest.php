@@ -68,9 +68,16 @@ class SupportLineTest extends TestCase
 
     public function test_an_owner_makes_a_number_the_technical_support_line_and_can_take_it_back(): void
     {
-        $this->business();
+        $this->business('isp', ['bot_mode' => 'auto']);
         $line = $this->supportNumber();
         $this->actingAs($this->owner);
+
+        // Only the AI assistant answers as support: in another bot mode the choice is refused (Codex on #188).
+        $this->cmd('wa_line_owner', ['line' => $line->instance . ' — x', 'belongs_to' => 'Technical support'])
+            ->assertJson(['ok' => false, 'message' => \App\Services\WhatsApp\WhatsAppLines::SUPPORT_NEEDS_AI]);
+        $this->assertNull($line->fresh()->purpose);
+        $this->t->putSetting('bot_mode', 'ai');
+        $this->t->refresh();
 
         $this->cmd('wa_line_owner', ['line' => $line->instance . ' — +211900000002 (The business)', 'belongs_to' => 'Technical support'])
             ->assertJson(['ok' => true, 'message' => '+211900000002 is now the Technical support number: the bot answers it as support and alerts the support engineers.']);
