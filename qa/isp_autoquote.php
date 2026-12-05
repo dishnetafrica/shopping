@@ -62,6 +62,9 @@ chk('a public IP add-on alone brings no installation', [$p['ok'], $p['added']], 
 $noInstall = $cat;
 unset($noInstall['Fiber Installation (includes Wi-Fi router)']);
 chk('no installation product in the catalogue: nothing is made up', P::plan([['name' => 'Fiber Basic 20 Mbps', 'qty' => 1]], $noInstall)['added'], []);
+$p = P::plan([['name' => 'Starlink Mini', 'qty' => 1], ['name' => 'Starlink Residential Plan', 'qty' => 1], ['name' => 'Fiber Installation (includes Wi-Fi router)', 'qty' => 1]], $cat);
+chk('live, 5 Dec 2026: Fiber Installation on a Starlink order is never priced and sent (salesperson prepares it)', [$p['ok'], $p['reason']], [false, 'mixed_services']);
+chk('a router (no service line) goes with either service', P::plan([['name' => 'Starlink Mini', 'qty' => 1], ['name' => 'Starlink Residential Plan', 'qty' => 1], ['name' => 'MikroTik RB951Ui-2HnD Router', 'qty' => 1]], $cat + ['MikroTik RB951Ui-2HnD Router' => ['billing' => 'one_off', 'service_line' => null]])['ok'], true);
 $p = P::plan([['name' => 'Starlink Standard', 'qty' => 1], ['name' => 'Starlink Priority', 'qty' => 1]], $cat);
 chk('an unknown product stops the quotation (salesperson prepares it)', [$p['ok'], $p['reason'], $p['unknown']], [false, 'unknown', ['Starlink Priority']]);
 chk('more than 5 of one product is a custom quotation', P::plan([['name' => 'Starlink Standard', 'qty' => 6]], $cat)['reason'], 'too_many');
