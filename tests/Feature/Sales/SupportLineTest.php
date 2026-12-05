@@ -68,16 +68,9 @@ class SupportLineTest extends TestCase
 
     public function test_an_owner_makes_a_number_the_technical_support_line_and_can_take_it_back(): void
     {
-        $this->business('isp', ['bot_mode' => 'auto']);
+        $this->business('isp', ['bot_mode' => 'ai']);
         $line = $this->supportNumber();
         $this->actingAs($this->owner);
-
-        // Only the AI assistant answers as support: in another bot mode the choice is refused (Codex on #188).
-        $this->cmd('wa_line_owner', ['line' => $line->instance . ' — x', 'belongs_to' => 'Technical support'])
-            ->assertJson(['ok' => false, 'message' => \App\Services\WhatsApp\WhatsAppLines::SUPPORT_NEEDS_AI]);
-        $this->assertNull($line->fresh()->purpose);
-        $this->t->putSetting('bot_mode', 'ai');
-        $this->t->refresh();
 
         $this->cmd('wa_line_owner', ['line' => $line->instance . ' — +211900000002 (The business)', 'belongs_to' => 'Technical support'])
             ->assertJson(['ok' => true, 'message' => '+211900000002 is now the Technical support number: the bot answers it as support and alerts the support engineers.']);
@@ -95,6 +88,21 @@ class SupportLineTest extends TestCase
         $this->cmd('wa_line_owner', ['line' => $line->instance . ' — +211900000002 (Technical support)', 'belongs_to' => 'The business'])->assertJson(['ok' => true]);
         $this->assertNull($line->fresh()->purpose);
         $this->assertFalse(IspSupportTurn::isSupportLine($this->t, $line->instance));
+    }
+
+    /** Only the AI assistant answers as support: in another bot mode the choice is refused (Codex on #188). */
+    public function test_the_technical_support_line_needs_the_ai_bot_mode(): void
+    {
+        $this->business('isp', ['bot_mode' => 'auto']);
+        $line = $this->supportNumber();
+        $this->actingAs($this->owner);
+
+        $this->cmd('wa_line_owner', ['line' => $line->instance . ' — x', 'belongs_to' => 'Technical support'])
+            ->assertJson(['ok' => false, 'message' => \App\Services\WhatsApp\WhatsAppLines::SUPPORT_NEEDS_AI]);
+        $this->assertNull($line->fresh()->purpose);
+        $this->cmd('wa_add_number', ['number' => '211900000003', 'label' => '', 'belongs_to' => 'Technical support'])
+            ->assertJson(['ok' => false, 'message' => \App\Services\WhatsApp\WhatsAppLines::SUPPORT_NEEDS_AI]);
+        $this->assertFalse(WhatsappChannel::where('number', '211900000003')->exists());
     }
 
     public function test_only_an_internet_provider_has_a_technical_support_line(): void
