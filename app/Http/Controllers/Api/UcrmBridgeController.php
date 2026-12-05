@@ -52,17 +52,17 @@ class UcrmBridgeController extends Controller
         ])->all()]);
     }
 
-    /** PURE. The distinct last 9 digits of up to MAX_PHONES numbers ("+211 926 000 111, 0926000222"). */
+    /** PURE. The distinct last 9 digits of up to MAX_PHONES numbers ("+211 926 000 111, 0926000222"): split on , and ; only. */
     public static function last9s(string $phones): array
     {
         $out = [];
-        foreach (preg_split('/[,;\s]+/', $phones) ?: [] as $p) {
+        foreach (preg_split('/[,;]+/', $phones) ?: [] as $p) {
             $d = preg_replace('/\D/', '', $p) ?? '';
             if (strlen($d) >= 9) {
                 $out[substr($d, -9)] = true;
             }
         }
 
-        return array_slice(array_keys($out), 0, self::MAX_PHONES);
+        return array_slice(array_map('strval', array_keys($out)), 0, self::MAX_PHONES);   // numeric keys come back as ints
     }
 }

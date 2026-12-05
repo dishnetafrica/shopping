@@ -93,13 +93,16 @@ class UcrmBridgeTest extends TestCase
         Http::assertSentCount(1);   // a hidden number is never looked up
     }
 
-    public function test_no_bridge_or_no_answer_means_no_facts(): void
+    public function test_no_bridge_means_no_facts_and_no_call(): void
     {
         $this->business(false);
         Http::fake();
         $this->assertSame('', app(UcrmFacts::class)->block($this->t, '211926000111'));
         Http::assertNothingSent();
+    }
 
+    public function test_no_answer_from_the_bridge_means_no_facts_and_is_not_remembered(): void
+    {
         $this->business();
         Http::fake([self::PLUGIN => Http::response(['ok' => false, 'error' => 'crm_unavailable'], 502)]);
         $this->assertStringContainsString('the CRM could not be reached just now', app(UcrmFacts::class)->block($this->t, '211926000111'));
@@ -160,7 +163,7 @@ class UcrmBridgeTest extends TestCase
 
     public function test_at_most_five_numbers_by_their_last_nine_digits(): void
     {
-        $this->assertSame(['926000111', '926000222'], \App\Http\Controllers\Api\UcrmBridgeController::last9s('+211 926 000 111, 0926000111; 211926000222 123'));
+        $this->assertSame(['926000111', '926000222'], \App\Http\Controllers\Api\UcrmBridgeController::last9s('+211 926 000 111, 0926000111; 211926000222, 123'));
         $this->assertCount(5, \App\Http\Controllers\Api\UcrmBridgeController::last9s('211926000001,211926000002,211926000003,211926000004,211926000005,211926000006'));
     }
 

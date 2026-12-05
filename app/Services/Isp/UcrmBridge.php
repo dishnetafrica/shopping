@@ -92,7 +92,12 @@ class UcrmBridge
             return null;
         }
         $d = $r->json();
+        if (! is_array($d)) {
+            \App\Support\BotTrace::log($t->id, 'isp', null, 'ucrm_bridge_error', mb_substr(($body['action'] ?? '?') . ' not JSON: ' . $r->body(), 0, 290));
 
-        return is_array($d) ? $d : null;
+            return null;
+        }
+
+        return $d;
     }
 }
