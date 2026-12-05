@@ -36,11 +36,12 @@ function sb_lookup(Ucrm $ucrm, string $phone): array
     if ($last9 === '') {
         return ['ok' => true, 'match' => 'none'];
     }
-    $clients = $ucrm->get('clients?search=' . rawurlencode($last9) . '&limit=10');
-    if ($clients === null) {
+    $m = Bridge::find(function (int $limit, int $offset) use ($ucrm, $last9) {
+        return $ucrm->get('clients?search=' . rawurlencode($last9) . '&limit=' . $limit . '&offset=' . $offset);
+    }, $phone);
+    if ($m['match'] === 'error') {
         return ['ok' => false, 'error' => 'crm_unavailable'];
     }
-    $m = Bridge::match($clients, $phone);
     if ($m['match'] !== 'one') {
         return ['ok' => true, 'match' => $m['match']];
     }
@@ -49,6 +50,10 @@ function sb_lookup(Ucrm $ucrm, string $phone): array
     $services = $ucrm->get('clients/services?clientId=' . $id) ?: [];
     $invoices = $ucrm->get('invoices?clientId=' . $id . '&statuses[]=1&statuses[]=2&limit=50') ?: [];
     $payments = $ucrm->get('payments?clientId=' . $id . '&createdDateFrom=' . gmdate('Y-m-d', time() - 400 * 86400) . '&limit=200') ?: [];
+    if (!$payments) {
+        // Nothing in the last 400 days: the real last payment may be older (Codex on #189), so look at all of them.
+        $payments = $ucrm->get('payments?clientId=' . $id . '&limit=1000') ?: [];
+    }
 
     return ['ok' => true, 'match' => 'one', 'clientId' => $id, 'client' => Bridge::facts($client, $services, $invoices, $payments)];
 }

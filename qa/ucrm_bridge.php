@@ -39,6 +39,17 @@ chk('two clients with the number: no facts for either', P::match([$deng, $shared
 chk('a number that only starts the same is not a match', P::match([['id' => 3, 'contacts' => [['phone' => '2119260001119']]]], '211926000111')['match'], 'none');
 chk('too short a number matches nobody', P::match([['id' => 3, 'contacts' => [['phone' => '']]]], '111')['match'], 'none');
 
+echo "== every page of the search is read (Codex on #189)\n";
+$pages = function (array $all) {
+    return function (int $limit, int $offset) use ($all) { return array_slice($all, $offset, $limit); };
+};
+$filler = function (int $n, int $from) { $o = []; for ($i = 0; $i < $n; $i++) { $o[] = ['id' => $from + $i, 'contacts' => [['phone' => '211955' . str_pad((string) ($from + $i), 6, '0', STR_PAD_LEFT)]]]; } return $o; };
+chk('the match on page 1, a second one on page 2: ambiguous', P::find($pages(array_merge([$deng], $filler(49, 100), [$shared])), '211926000111')['match'], 'many');
+chk('one match among 60 results: one', P::find($pages(array_merge($filler(55, 100), [$deng], $filler(4, 200))), '211926000111')['client']['id'], 7);
+chk('exactly a full page then an empty one: read to the end', P::find($pages(array_merge($filler(49, 100), [$deng])), '211926000111')['match'], 'one');
+chk('more results than 4 pages: too many to be sure', P::find($pages(array_merge([$deng], $filler(250, 100))), '211926000111')['match'], 'many');
+chk('a page that fails: error, never a guess', P::find(function () { return null; }, '211926000111')['match'], 'error');
+
 echo "== the facts the plugin returns\n";
 $client = ['id' => 7, 'firstName' => 'Deng', 'lastName' => 'Garang', 'street1' => 'Plot 4', 'email' => 'x@y.z', 'accountOutstanding' => 140.0, 'accountCredit' => 0,
     'currencyCode' => 'USD', 'hasSuspendedService' => true];

@@ -8,6 +8,11 @@ final class Bridge
 {
     const MAX_SKEW = 300;
 
+    /** Client search: results per page, and the most pages read before a number counts as ambiguous. */
+    const SEARCH_PAGE = 50;
+
+    const SEARCH_PAGES = 4;
+
     /** Hex HMAC-SHA256 of "{timestamp}.{payload}" — the same on both sides (ShopBot: App\Services\Isp\UcrmBridge). */
     public static function sign(string $secret, int $ts, string $payload): string
     {
@@ -61,6 +66,30 @@ final class Bridge
         }
 
         return ['match' => $found ? 'many' : 'none', 'client' => null];
+    }
+
+    /**
+     * Search every page of clients, then match. A second client with the number on a later page makes it ambiguous
+     * (Codex on #189); more than SEARCH_PAGES full pages is too many to be sure, so it counts as "many".
+     *
+     * @param callable $page function(int $limit, int $offset): ?array — one page of the UCRM client search
+     * @return array{match:string,client:?array} match: one | none | many | error
+     */
+    public static function find(callable $page, string $phone): array
+    {
+        $clients = [];
+        for ($i = 0; $i < self::SEARCH_PAGES; $i++) {
+            $rows = $page(self::SEARCH_PAGE, $i * self::SEARCH_PAGE);
+            if (!is_array($rows)) {
+                return ['match' => 'error', 'client' => null];
+            }
+            $clients = array_merge($clients, $rows);
+            if (count($rows) < self::SEARCH_PAGE) {
+                return self::match($clients, $phone);
+            }
+        }
+
+        return ['match' => 'many', 'client' => null];
     }
 
     /**
