@@ -53,7 +53,7 @@ class WhatsAppLines
                 'main' => (bool) $c->is_primary,
                 'state' => $state,
                 'status' => self::status($state),
-                'owner' => $owner !== '' ? $owner : 'The business',
+                'owner' => $owner !== '' ? $owner : ((string) ($c->purpose ?? '') === WhatsappChannel::PURPOSE_SUPPORT ? self::SUPPORT_CHOICE : 'The business'),
                 'code' => Cache::get(self::codeKey($t->id, (string) $c->instance)),
             ];
         }
@@ -61,10 +61,30 @@ class WhatsAppLines
         return $out;
     }
 
+    /** The "Belongs to" choice for an Internet provider's Technical Support number (answered by the support bot). */
+    public const SUPPORT_CHOICE = 'Technical support';
+
+    /** The support bot is part of the AI assistant: other bot modes would answer the number as sales (Codex on #188). */
+    public const SUPPORT_NEEDS_AI = 'The Technical support number is answered by the AI assistant: set Bot mode to AI first (Settings → WhatsApp & bot).';
+
+    private static function supportNeedsAi(Tenant $t, bool $support): bool
+    {
+        return $support && (string) $t->setting('bot_mode', 'auto') !== 'ai';
+    }
+
+    /** PURE. Did the owner choose the Technical Support number? */
+    public static function isSupportChoice(?string $choice): bool
+    {
+        return strcasecmp(trim((string) $choice), self::SUPPORT_CHOICE) === 0;
+    }
+
     /** Add a number: a new line for this business, its webhook, who it belongs to, and a link code. */
-    public function add(Tenant $t, string $number, string $label, ?int $ownerId): array
+    public function add(Tenant $t, string $number, string $label, ?int $ownerId, bool $support = false): array
     {
         $digits = preg_replace('/\D/', '', $number) ?? '';
+        if (self::supportNeedsAi($t, $support)) {
+            return ['ok' => false, 'message' => self::SUPPORT_NEEDS_AI];
+        }
         if (strlen($digits) < 9) {
             return ['ok' => false, 'message' => 'Enter the full WhatsApp number with the country code, e.g. 211921443004.'];
         }
@@ -87,10 +107,11 @@ class WhatsAppLines
         $this->evo->setWebhook($instance, $this->webhookUrl($t));
         $c = WhatsappChannel::create([
             'tenant_id' => $t->id, 'instance' => $instance, 'number' => $digits, 'driver' => 'evolution',
-            'label' => mb_substr(trim($label) !== '' ? trim($label) : ($owner?->name ?? 'Number'), 0, 40),
+            'label' => mb_substr(trim($label) !== '' ? trim($label) : ($support ? self::SUPPORT_CHOICE : ($owner?->name ?? 'Number')), 0, 40),
             'is_primary' => false, 'active' => true,
         ]);
-        $c->owner_user_id = $owner?->id;
+        $c->owner_user_id = $support ? null : $owner?->id;
+        self::setPurpose($c, $support);
         $c->save();
         $this->muteOwnNumbers($t, [$digits, (string) $owner?->phone]);
 
@@ -121,18 +142,32 @@ class WhatsAppLines
             : ['ok' => false, 'message' => "No link code came back for +{$c->number}. It may already be linked, or scan the QR in the Evolution manager."];
     }
 
-    /** Who the number belongs to: a salesperson, or the business (null). */
-    public function setOwner(Tenant $t, string $instance, ?int $ownerId): array
+    /** Who the number belongs to: a salesperson, the business (null), or Technical support ($support). */
+    public function setOwner(Tenant $t, string $instance, ?int $ownerId, bool $support = false): array
     {
         $c = WhatsappChannel::where('tenant_id', $t->id)->where('instance', $instance)->first();
         if (! $c) {
             return ['ok' => false, 'message' => 'Choose one of your numbers.'];
+        }
+        if ($support) {
+            if (self::supportNeedsAi($t, true)) {
+                return ['ok' => false, 'message' => self::SUPPORT_NEEDS_AI];
+            }
+            if ($c->is_primary) {
+                return ['ok' => false, 'message' => 'The main number takes new customers: choose another number for technical support.'];
+            }
+            $c->owner_user_id = null;
+            self::setPurpose($c, true);
+            $c->save();
+
+            return ['ok' => true, 'message' => '+' . $c->number . ' is now the Technical support number: the bot answers it as support and alerts the support engineers.'];
         }
         $owner = $ownerId ? $this->salesperson($t, $ownerId) : null;
         if ($ownerId && ! $owner) {
             return ['ok' => false, 'message' => 'A number can belong only to a salesperson (role Sales, with a WhatsApp number).'];
         }
         $c->owner_user_id = $owner?->id;
+        self::setPurpose($c, false);
         $c->save();
         if ($owner) {
             $this->muteOwnNumbers($t, [(string) $owner->phone]);
@@ -167,6 +202,14 @@ class WhatsAppLines
     }
 
     /** PURE. The leading id of a pick-list choice ("66 — Aida" → 66; "The business" → null). */
+    /** The line's purpose (only once the column exists: the migration runs with the deploy). */
+    private static function setPurpose(WhatsappChannel $c, bool $support): void
+    {
+        if (\Illuminate\Support\Facades\Schema::hasColumn('whatsapp_channels', 'purpose')) {
+            $c->purpose = $support ? WhatsappChannel::PURPOSE_SUPPORT : null;
+        }
+    }
+
     public static function pickedId(?string $choice): ?int
     {
         return preg_match('/^\s*(\d+)/', (string) $choice, $m) ? (int) $m[1] : null;

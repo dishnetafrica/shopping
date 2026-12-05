@@ -104,6 +104,7 @@ final class SettingsWriteService
         'model_image_boxer125x', 'model_image_ct125hd', 'model_image_boxer150x',                        // v4.15
         'travel_home_airport', 'travel_services', 'travel_booking_terms', 'travel_cancellation_policy', // Travel Vertical (M1)
         'travel_staff_whatsapp', 'travel_profile_note', 'travel_profile_status',                          // Travel enquiry (#145)
+        'support_alert_phone',                                                                             // ISP Technical support line: engineers alerted
     ];
 
     /** Numeric settings: [key => ['int'|'float', min]]. */

@@ -163,4 +163,9 @@ class SalesHarnessTest extends TestCase
     {
         $this->harness('ready_to_buy.php');
     }
+
+    public function test_the_technical_support_number_escalates_to_an_engineer_and_never_quotes(): void
+    {
+        $this->harness('isp_support_line.php');
+    }
 }

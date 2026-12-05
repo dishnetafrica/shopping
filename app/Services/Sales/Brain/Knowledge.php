@@ -32,6 +32,7 @@ final class Knowledge
         'payment'       => 'Payment procedures',
         'terms'         => 'Terms and conditions',
         'followup'      => 'Follow-up and closing',
+        'support'       => 'Support guides (troubleshooting)',   // the Technical support line gives only these steps
         'quiz'          => 'Training questions',
     ];
 

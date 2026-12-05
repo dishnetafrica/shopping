@@ -30,7 +30,7 @@ class IspSalesTurn
     private const KNOWLEDGE_MAX = 24000;
 
     /** The order the model reads the knowledge in: what customers ask about first, the long terms last (cut first). */
-    private const TOPIC_ORDER = ['starlink', 'fiber', 'packages', 'technical', 'payment', 'followup', 'qualification', 'faq', 'objections', 'scripts', 'company', 'terms'];
+    private const TOPIC_ORDER = ['starlink', 'fiber', 'packages', 'technical', 'support', 'payment', 'followup', 'qualification', 'faq', 'objections', 'scripts', 'company', 'terms'];
 
     public function __construct(private SalesBrain $brain) {}
 
