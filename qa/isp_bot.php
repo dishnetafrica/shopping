@@ -65,6 +65,15 @@ chk('anything unlisted is a survey', str_contains($block, 'any place not listed 
 chk('the rules forbid general knowledge and unwritten promises', [str_contains(S::rules(), 'do not use general knowledge'), str_contains(S::rules(), 'Never promise a discount')], [true, true]);
 $withQuiz = array_merge($published, [['topic' => 'quiz', 'key' => 'product', 'title' => 'Product quiz', 'body' => '1 question(s)', 'data' => ['module' => 'product', 'questions' => [['q' => 'SECRET QUIZ QUESTION', 'options' => ['a', 'b'], 'answer' => 0, 'why' => '']]], 'version' => 1, 'published_at' => null]]);
 chk('training questions never reach the bot\'s or coach\'s knowledge', str_contains(S::knowledgeBlock($withQuiz), 'SECRET QUIZ') || str_contains(S::knowledgeBlock($withQuiz), 'Training questions'), false);
+// Live, 5 Dec 2026: 9000 characters cut DishNet's knowledge before the Starlink entry, routers and terms.
+$big = [];
+foreach (['company', 'faq', 'faq', 'objections', 'scripts', 'terms', 'starlink', 'technical', 'packages'] as $i => $tp) {
+    $big[] = ['topic' => $tp, 'key' => 'k' . $i, 'title' => strtoupper($tp) . " entry {$i}", 'body' => str_repeat('x', 1500) . " END{$i}", 'data' => $tp === 'terms' ? ['lines' => ['Term']] : null, 'version' => 1, 'published_at' => null];
+}
+$kb = S::knowledgeBlock($big);
+chk('16 000 characters of knowledge are all given (Starlink, routers and packages included)', [str_contains($kb, 'END6'), str_contains($kb, 'END7'), str_contains($kb, 'END8'), str_contains($kb, 'more is held by the sales team')], [true, true, true, false]);
+chk('Starlink is read first, the long terms last', strpos($kb, 'STARLINK entry 6') < strpos($kb, 'PACKAGES entry 8') && strpos($kb, 'PACKAGES entry 8') < strpos($kb, 'COMPANY entry 0'), true);
+chk('a service\'s installation is never added to the other service', str_contains(S::rules(), 'never add it to a Starlink order'), true);
 chk('no Uganda defaults in the rules', stripos(S::rules() . $block, 'Kampala') === false && stripos(S::rules() . $block, 'UGX') === false, true);
 
 echo "\n" . ($fail === 0 ? "ALL PASS: $pass passed, 0 failed\n" : "FAILURES: $fail failed, $pass passed\n");

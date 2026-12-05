@@ -23,7 +23,14 @@ use App\Support\BotTrace;
  */
 class IspSalesTurn
 {
-    private const KNOWLEDGE_MAX = 9000;
+    /**
+     * Characters of published knowledge the model is given. Live, 5 Dec 2026: at 9000 DishNet's knowledge was cut
+     * after "Sales scripts" — the model never saw the Starlink service entry, routers and networking, or any terms.
+     */
+    private const KNOWLEDGE_MAX = 24000;
+
+    /** The order the model reads the knowledge in: what customers ask about first, the long terms last (cut first). */
+    private const TOPIC_ORDER = ['starlink', 'fiber', 'packages', 'technical', 'payment', 'followup', 'qualification', 'faq', 'objections', 'scripts', 'company', 'terms'];
 
     public function __construct(private SalesBrain $brain) {}
 
@@ -256,6 +263,7 @@ class IspSalesTurn
             . "- ONLY APPROVED INFORMATION: prices, packages, speeds, installation fees, contract terms, coverage and timelines come ONLY from APPROVED SALES KNOWLEDGE and PRODUCTS. If something is not written there, do not guess and do not use general knowledge about other countries or providers: say their salesperson will confirm it.\n"
             . "- COVERAGE: say a place is covered ONLY if COVERAGE below lists it as covered. Anywhere else, say a site survey is needed to confirm. Never say \"we cover your area\" otherwise.\n"
             . "- Never promise a discount, free installation, a speed, an uptime figure or an installation date that is not written below.\n"
+            . "- INSTALLATION COST: a product named for one service (e.g. \"Fiber Installation\") is for that service only — never add it to a Starlink order. If neither PRODUCTS nor APPROVED SALES KNOWLEDGE gives the installation cost for what they want, say their salesperson will confirm it in the quotation.\n"
             . "- INSTALLATION DATE: never agree to or confirm an installation day or time yourself, and never repeat the customer's requested date back as settled. Installation needs a site survey and scheduling: say their salesperson will confirm the earliest installation date with them.\n"
             . "- OFFICE HOURS (sales only; Technical Support keeps its own, see SUPPORT): when CURRENT TIME says \"Open right now: NO\", never say anyone will call, reply or visit now, shortly or today. Say their salesperson will contact them when the office opens, in the exact words of SALES OFFICE NOW (e.g. \"today at 9:00 AM\"). You keep answering their questions meanwhile.\n";
     }
@@ -326,6 +334,8 @@ class IspSalesTurn
     {
         $coverage = [];
         $text = '';
+        $rank = array_flip(self::TOPIC_ORDER);
+        usort($published, fn ($a, $b) => [$rank[$a['topic']] ?? 99, $a['key']] <=> [$rank[$b['topic']] ?? 99, $b['key']]);
         foreach ($published as $p) {
             if (in_array($p['topic'], Knowledge::INTERNAL, true)) {
                 continue;                                   // training questions are never customer knowledge
