@@ -27,6 +27,9 @@ Route::post('/vision/events', [\App\Http\Controllers\Api\VisionEventController::
 
 // Vision box zero-touch provisioning (handover §8): factory-identical boxes register here,
 // show a claim code on screen, and poll until `php artisan vision:claim CODE --tenant=N`.
+// The UISP client-page widget of the dishnet-shopbot-bridge plugin (signed; read-only).
+Route::middleware('throttle:60,1')->get('/ucrm-bridge/{tenant}/conversation', [\App\Http\Controllers\Api\UcrmBridgeController::class, 'conversation'])->whereNumber('tenant');
+
 Route::middleware('throttle:60,1')->group(function () {
     Route::post('/vision/box/hello', [\App\Http\Controllers\Api\VisionBoxController::class, 'hello']);
     Route::post('/vision/box/poll',  [\App\Http\Controllers\Api\VisionBoxController::class, 'poll']);

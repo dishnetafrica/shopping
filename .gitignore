@@ -7,3 +7,6 @@ __pycache__/
 # Benchmark outputs (generated reports)
 /out/
 bench/out/
+
+# UISP plugin zips (scripts/pack-ucrm-bridge.sh)
+/dist/
