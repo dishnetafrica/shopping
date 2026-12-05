@@ -94,7 +94,7 @@ final class IspQuotePlan
      * @param array<string,array{billing:?string,service_line:?string,category?:?string}> $catalogue  visible priced products by exact name
      * @param bool $planNeedsKit  a Starlink plan only with a kit (tenant setting isp_starlink_plan_needs_kit, default on)
      * @return array{ok:bool,reason:string,lines:list<array{name:string,qty:int}>,unknown:string[],added:string[]}
-     *         reason: '' | no_items | unknown | too_many | no_kit
+     *         reason: '' | no_items | unknown | too_many | mixed_services | no_kit
      */
     public static function plan(array $items, array $catalogue, bool $planNeedsKit = true): array
     {
@@ -129,6 +129,14 @@ final class IspQuotePlan
             if ($l['qty'] > self::MAX_QTY) {
                 return $out(false, 'too_many');
             }
+        }
+
+        // Starlink and Fiber items in one quotation (live, 5 Dec 2026: the model added "Fiber Installation" to
+        // Starlink orders): never priced and sent automatically — their salesperson prepares it (Codex on #187).
+        // Products for either service (a router, a public IP) carry no service line and never count.
+        $services = array_unique(array_filter(array_map(fn ($l) => $catalogue[$l['name']]['service_line'] ?? null, $lines)));
+        if (count($services) > 1) {
+            return $out(false, 'mixed_services');
         }
 
         // Starlink: no subscription alone. As many kits as plans (each kit has its own plan); never a kit
