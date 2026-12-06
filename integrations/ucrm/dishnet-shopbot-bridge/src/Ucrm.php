@@ -113,12 +113,15 @@ final class Ucrm
         return $idx;
     }
 
-    /** The index, rebuilt first when missing or older than Bridge::INDEX_MAX_AGE. */
+    /**
+     * The index, rebuilt first when missing or older than Bridge::INDEX_MAX_AGE. Null when it is out of date and
+     * cannot be rebuilt: an old index could call a new customer's number "no client" (Codex on #190).
+     */
     public function freshIndex(): ?array
     {
         $idx = $this->index();
         if ($idx === null || time() - (int) $idx['built'] > Bridge::INDEX_MAX_AGE) {
-            $idx = $this->rebuildIndex() ?: $idx;
+            return $this->rebuildIndex();
         }
 
         return $idx;

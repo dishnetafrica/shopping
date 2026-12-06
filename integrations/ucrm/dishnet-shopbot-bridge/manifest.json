@@ -5,7 +5,7 @@
         "displayName": "DishNet ShopBot Bridge",
         "description": "Connects the ShopBot WhatsApp support assistant to UISP. ShopBot may read, for the WhatsApp number of a chat only, that client's name, services, amount owed and last payment, and may open a ticket when a customer needs an engineer. Adds a client-page widget with the client's recent WhatsApp conversation. Every request is signed with the shared secret. It sends no WhatsApp messages and changes nothing else in UISP.",
         "url": "https://dishnetafrica.com",
-        "version": "1.0.2",
+        "version": "1.0.3",
         "ucrmVersionCompliancy": {
             "min": "2.14.0",
             "max": null
