@@ -1,0 +1,40 @@
+{
+    "version": "1",
+    "information": {
+        "name": "dishnet-shopbot-bridge",
+        "displayName": "DishNet ShopBot Bridge",
+        "description": "Connects the ShopBot WhatsApp support assistant to UISP. ShopBot may read, for the WhatsApp number of a chat only, that client's name, services, amount owed and last payment, and may open a ticket when a customer needs an engineer. Adds a client-page widget with the client's recent WhatsApp conversation. Every request is signed with the shared secret. It sends no WhatsApp messages and changes nothing else in UISP.",
+        "url": "https://dishnetafrica.com",
+        "version": "1.0.1",
+        "ucrmVersionCompliancy": {
+            "min": "2.14.0",
+            "max": null
+        },
+        "unmsVersionCompliancy": {
+            "min": "1.0.0",
+            "max": null
+        },
+        "author": "DishNet Africa Ltd"
+    },
+    "configuration": [
+        {
+            "key": "shopbotUrl",
+            "label": "ShopBot conversation URL",
+            "description": "Printed by: php artisan isp:ucrm-bridge 31 (the line \"Widget calls\"). Starts with https://",
+            "required": 1
+        },
+        {
+            "key": "sharedSecret",
+            "label": "Shared secret",
+            "description": "Printed once by: php artisan isp:ucrm-bridge 31 --new-secret. Never share it in a chat or a document.",
+            "required": 1
+        }
+    ],
+    "widgets": [
+        {
+            "position": "client/overview",
+            "iframeHeight": 420
+        }
+    ],
+    "supportsWebhookEvents": false
+}

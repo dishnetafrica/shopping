@@ -168,4 +168,9 @@ class SalesHarnessTest extends TestCase
     {
         $this->harness('isp_support_line.php');
     }
+
+    public function test_the_ucrm_bridge_signs_both_ways_and_gives_facts_only_for_one_matching_client(): void
+    {
+        $this->harness('ucrm_bridge.php');
+    }
 }
