@@ -8,10 +8,15 @@ final class Bridge
 {
     const MAX_SKEW = 300;
 
-    /** Client search: results per page, and the most pages read before a number counts as ambiguous. */
-    const SEARCH_PAGE = 50;
+    /** The phone index: clients per page, most pages (20,000 clients), its age before it is rebuilt on a lookup. */
+    const INDEX_PAGE = 100;
 
-    const SEARCH_PAGES = 4;
+    const INDEX_MAX_PAGES = 200;
+
+    const INDEX_MAX_AGE = 1800;
+
+    /** More clients than this with one number: ambiguous without reading them all. */
+    const MAX_CANDIDATES = 5;
 
     /** Hex HMAC-SHA256 of "{timestamp}.{payload}" — the same on both sides (ShopBot: App\Services\Isp\UcrmBridge). */
     public static function sign(string $secret, int $ts, string $payload): string
@@ -41,10 +46,29 @@ final class Bridge
         return strlen($d) >= 9 ? substr($d, -9) : '';
     }
 
+    /** Every phone number on a client, as last-9 digits: contacts[].phone and contacts[].phones[].number. */
+    public static function phonesOf(array $client): array
+    {
+        $out = [];
+        foreach ((array) ($client['contacts'] ?? []) as $ct) {
+            $nums = [(string) ($ct['phone'] ?? '')];
+            foreach ((array) ($ct['phones'] ?? []) as $ph) {
+                $nums[] = (string) (is_array($ph) ? ($ph['number'] ?? '') : $ph);
+            }
+            foreach ($nums as $n) {
+                if (($l = self::last9($n)) !== '') {
+                    $out[$l] = true;
+                }
+            }
+        }
+
+        return array_map('strval', array_keys($out));       // numeric keys come back as ints
+    }
+
     /**
      * Which client has this number as a contact phone (last 9 digits, exact). Never a partial match.
      *
-     * @param array[] $clients UCRM clients (with contacts[].phone)
+     * @param array[] $clients UCRM clients (with contacts)
      * @return array{match:string,client:?array} match: one | none | many
      */
     public static function match(array $clients, string $phone): array
@@ -53,11 +77,8 @@ final class Bridge
         $found = [];
         if ($want !== '') {
             foreach ($clients as $c) {
-                foreach ((array) ($c['contacts'] ?? []) as $ct) {
-                    if (self::last9((string) ($ct['phone'] ?? '')) === $want) {
-                        $found[(int) ($c['id'] ?? 0)] = $c;
-                        break;
-                    }
+                if (in_array($want, self::phonesOf($c), true)) {
+                    $found[(int) ($c['id'] ?? 0)] = $c;
                 }
             }
         }
@@ -69,27 +90,74 @@ final class Bridge
     }
 
     /**
-     * Search every page of clients, then match. A second client with the number on a later page makes it ambiguous
-     * (Codex on #189); more than SEARCH_PAGES full pages is too many to be sure, so it counts as "many".
+     * The phone index of EVERY client (UISP's own client search does not find clients by phone, so it is not used:
+     * the Hybrid plugin learned the same). Pages of PAGE clients until a short page; null when a page fails.
      *
-     * @param callable $page function(int $limit, int $offset): ?array — one page of the UCRM client search
-     * @return array{match:string,client:?array} match: one | none | many | error
+     * @param callable $page function(int $limit, int $offset): ?array — one page of GET clients
+     * @return array{built:int,complete:bool,clients:int,map:array<string,int[]>}|null
      */
-    public static function find(callable $page, string $phone): array
+    public static function buildIndex(callable $page, int $now): ?array
     {
-        $clients = [];
-        for ($i = 0; $i < self::SEARCH_PAGES; $i++) {
-            $rows = $page(self::SEARCH_PAGE, $i * self::SEARCH_PAGE);
+        $map = [];
+        $n = 0;
+        for ($i = 0; $i < self::INDEX_MAX_PAGES; $i++) {
+            $rows = $page(self::INDEX_PAGE, $i * self::INDEX_PAGE);
             if (!is_array($rows)) {
-                return ['match' => 'error', 'client' => null];
+                return null;
             }
-            $clients = array_merge($clients, $rows);
-            if (count($rows) < self::SEARCH_PAGE) {
-                return self::match($clients, $phone);
+            foreach ($rows as $c) {
+                $id = (int) ($c['id'] ?? 0);
+                if ($id <= 0) {
+                    continue;
+                }
+                $n++;
+                foreach (self::phonesOf($c) as $l) {
+                    $map[$l][] = $id;
+                }
+            }
+            if (count($rows) < self::INDEX_PAGE) {
+                return ['built' => $now, 'complete' => true, 'clients' => $n, 'map' => $map];
             }
         }
 
-        return ['match' => 'many', 'client' => null];
+        return ['built' => $now, 'complete' => false, 'clients' => $n, 'map' => $map];
+    }
+
+    /**
+     * The one client with this number, from the index — each candidate read again from UISP and kept only if the
+     * number is still on it, so a stale index can never point at the wrong account.
+     *
+     * @param callable $getClient function(int $id): ?array — GET clients/{id}
+     * @return array{match:string,client:?array} match: one | none | many | error
+     */
+    public static function resolve(array $index, string $phone, callable $getClient): array
+    {
+        $want = self::last9($phone);
+        if ($want === '') {
+            return ['match' => 'none', 'client' => null];
+        }
+        if (empty($index['complete'])) {
+            return ['match' => 'many', 'client' => null];     // not every client was read: cannot be sure
+        }
+        $ids = array_values(array_unique(array_map('intval', (array) ($index['map'][$want] ?? []))));
+        if (count($ids) > self::MAX_CANDIDATES) {
+            return ['match' => 'many', 'client' => null];
+        }
+        $found = [];
+        foreach ($ids as $id) {
+            $c = $getClient($id);
+            if (!is_array($c)) {
+                return ['match' => 'error', 'client' => null];
+            }
+            if (in_array($want, self::phonesOf($c), true)) {
+                $found[] = $c;
+            }
+        }
+        if (count($found) === 1) {
+            return ['match' => 'one', 'client' => $found[0]];
+        }
+
+        return ['match' => $found ? 'many' : 'none', 'client' => null];
     }
 
     /**

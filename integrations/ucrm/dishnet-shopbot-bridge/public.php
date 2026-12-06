@@ -36,9 +36,14 @@ function sb_lookup(Ucrm $ucrm, string $phone): array
     if ($last9 === '') {
         return ['ok' => true, 'match' => 'none'];
     }
-    $m = Bridge::find(function (int $limit, int $offset) use ($ucrm, $last9) {
-        return $ucrm->get('clients?search=' . rawurlencode($last9) . '&limit=' . $limit . '&offset=' . $offset);
-    }, $phone);
+    // UISP's client search does not find clients by phone: our own index of every client, each candidate re-read.
+    $idx = $ucrm->freshIndex();
+    if ($idx === null) {
+        return ['ok' => false, 'error' => 'crm_unavailable'];
+    }
+    $m = Bridge::resolve($idx, $phone, function (int $id) use ($ucrm) {
+        return $ucrm->get('clients/' . $id);
+    });
     if ($m['match'] === 'error') {
         return ['ok' => false, 'error' => 'crm_unavailable'];
     }
@@ -46,7 +51,7 @@ function sb_lookup(Ucrm $ucrm, string $phone): array
         return ['ok' => true, 'match' => $m['match']];
     }
     $id = (int) $m['client']['id'];
-    $client = $ucrm->get('clients/' . $id) ?: $m['client'];
+    $client = $m['client'];          // just read from UISP by resolve()
     $services = $ucrm->get('clients/services?clientId=' . $id) ?: [];
     $invoices = $ucrm->get('invoices?clientId=' . $id . '&statuses[]=1&statuses[]=2&limit=50') ?: [];
     $payments = $ucrm->get('payments?clientId=' . $id . '&createdDateFrom=' . gmdate('Y-m-d', time() - 400 * 86400) . '&limit=200') ?: [];
@@ -146,6 +151,9 @@ echo '<!doctype html><meta charset="utf-8"><title>DishNet ShopBot Bridge</title>
 $cfg = $ucrm->config();
 echo '<p>ShopBot conversation URL: ' . (trim((string) ($cfg['shopbotUrl'] ?? '')) !== '' ? 'set' : '<b>not set</b>')
     . ' · Shared secret: ' . (trim((string) ($cfg['sharedSecret'] ?? '')) !== '' ? 'set' : '<b>not set</b>') . '</p>';
+$idx = isset($_GET['rebuild']) ? $ucrm->rebuildIndex() : $ucrm->index();
+echo '<p>Phone index: ' . ($idx ? sb_h($idx['clients'] . ' clients, ' . count($idx['map']) . ' phone numbers, built ' . gmdate('Y-m-d H:i', (int) $idx['built']) . ' UTC' . (empty($idx['complete']) ? ' — INCOMPLETE' : '')) : '<b>not built yet</b>')
+    . ' · <a href="?rebuild=1">Rebuild now</a></p>';
 echo '<form method="get"><label>What would ShopBot be told for this WhatsApp number? <input name="check" value="' . sb_h((string) ($_GET['check'] ?? '')) . '" placeholder="211926000111"></label> <button>Check</button></form>';
 if (isset($_GET['check']) && $_GET['check'] !== '') {
     echo '<pre>' . sb_h((string) json_encode(sb_lookup($ucrm, (string) $_GET['check']), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) . '</pre>';
