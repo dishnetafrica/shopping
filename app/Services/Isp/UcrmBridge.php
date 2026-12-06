@@ -82,7 +82,7 @@ class UcrmBridge
         }
         $json = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $ts = now()->getTimestamp();
-        $r = Http::timeout(8)->withHeaders([
+        $r = Http::timeout(20)->withHeaders([
             'X-ShopBot-Timestamp' => (string) $ts,
             'X-ShopBot-Signature' => self::sign(self::secret($t), $ts, (string) $json),
         ])->withBody((string) $json, 'application/json')->post(self::url($t));

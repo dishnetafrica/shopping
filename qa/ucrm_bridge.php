@@ -39,16 +39,33 @@ chk('two clients with the number: no facts for either', P::match([$deng, $shared
 chk('a number that only starts the same is not a match', P::match([['id' => 3, 'contacts' => [['phone' => '2119260001119']]]], '211926000111')['match'], 'none');
 chk('too short a number matches nobody', P::match([['id' => 3, 'contacts' => [['phone' => '']]]], '111')['match'], 'none');
 
-echo "== every page of the search is read (Codex on #189)\n";
-$pages = function (array $all) {
-    return function (int $limit, int $offset) use ($all) { return array_slice($all, $offset, $limit); };
-};
-$filler = function (int $n, int $from) { $o = []; for ($i = 0; $i < $n; $i++) { $o[] = ['id' => $from + $i, 'contacts' => [['phone' => '211955' . str_pad((string) ($from + $i), 6, '0', STR_PAD_LEFT)]]]; } return $o; };
-chk('the match on page 1, a second one on page 2: ambiguous', P::find($pages(array_merge([$deng], $filler(49, 100), [$shared])), '211926000111')['match'], 'many');
-chk('one match among 60 results: one', P::find($pages(array_merge($filler(55, 100), [$deng], $filler(4, 200))), '211926000111')['client']['id'], 7);
-chk('exactly a full page then an empty one: read to the end', P::find($pages(array_merge($filler(49, 100), [$deng])), '211926000111')['match'], 'one');
-chk('more results than 4 pages: too many to be sure', P::find($pages(array_merge([$deng], $filler(250, 100))), '211926000111')['match'], 'many');
-chk('a page that fails: error, never a guess', P::find(function () { return null; }, '211926000111')['match'], 'error');
+echo "== the phone index of every client (UISP search does not find phones)\n";
+$all = [];
+for ($i = 1; $i <= 230; $i++) { $all[] = ['id' => 1000 + $i, 'contacts' => [['phone' => '211955' . str_pad((string) $i, 6, '0', STR_PAD_LEFT)]]]; }
+$all[] = $deng;
+$all[] = ['id' => 21, 'contacts' => [['phones' => [['number' => '+211 926 000 333']]]]];
+$asked = [];
+$pager = function (int $limit, int $offset) use ($all, &$asked) { $asked[] = $offset; return array_slice($all, $offset, $limit); };
+$idx = P::buildIndex($pager, 1764970000);
+chk('every page read, to the short one', [$asked, $idx['clients'], $idx['complete']], [[0, 100, 200], 232, true]);
+chk('a number maps to its client(s)', [$idx['map']['926000111'], $idx['map']['926000333'], isset($idx['map']['926000999'])], [[7], [21], false]);
+chk('a page that fails: no index', P::buildIndex(function () { return null; }, 1), null);
+$huge = function (int $limit, int $offset) { $o = []; for ($i = 0; $i < $limit; $i++) { $o[] = ['id' => $offset + $i + 1, 'contacts' => []]; } return $o; };
+chk('more clients than it may read: marked incomplete', P::buildIndex($huge, 1)['complete'], false);
+
+echo "== each candidate is read again before it counts\n";
+$byId = [7 => $deng, 12 => $shared, 21 => $all[231]];
+$get = function (int $id) use (&$byId) { return $byId[$id] ?? null; };
+chk('one client: one', P::resolve($idx, '0926000111', $get)['client']['id'], 7);
+chk('number not in the index: none', P::resolve($idx, '211926000999', $get)['match'], 'none');
+chk('two clients in the index: many', P::resolve(['complete' => true, 'map' => ['926000111' => [7, 12]]], '211926000111', $get)['match'], 'many');
+chk('the number has since left that client: none (stale index never trusted)', P::resolve(['complete' => true, 'map' => ['926000111' => [21]]], '211926000111', $get)['match'], 'none');
+chk('stale second candidate dropped: still one', P::resolve(['complete' => true, 'map' => ['926000111' => [7, 21]]], '211926000111', $get)['client']['id'], 7);
+chk('a client that cannot be read: error, never a guess', P::resolve(['complete' => true, 'map' => ['926000111' => [99]]], '211926000111', $get)['match'], 'error');
+chk('an incomplete index: many (cannot be sure)', P::resolve(['complete' => false, 'map' => ['926000111' => [7]]], '211926000111', $get)['match'], 'many');
+chk('more than 5 candidates: many', P::resolve(['complete' => true, 'map' => ['926000111' => [1, 2, 3, 4, 5, 6]]], '211926000111', $get)['match'], 'many');
+chk('the index read back from its JSON file still works', P::resolve(json_decode((string) json_encode($idx), true), '+211 926 000 111', $get)['client']['id'], 7);
+chk('numbers under contacts[].phones count too', P::phonesOf($all[231]), ['926000333']);
 
 echo "== the facts the plugin returns\n";
 $client = ['id' => 7, 'firstName' => 'Deng', 'lastName' => 'Garang', 'street1' => 'Plot 4', 'email' => 'x@y.z', 'accountOutstanding' => 140.0, 'accountCredit' => 0,

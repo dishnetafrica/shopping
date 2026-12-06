@@ -82,6 +82,48 @@ final class Ucrm
         return ['code' => $code, 'json' => is_array($json) ? $json : null, 'body' => substr($res, 0, 300)];
     }
 
+    /** The phone index of every client (Bridge::buildIndex), kept in data/phone_index.json; null when none yet. */
+    public function index(): ?array
+    {
+        $f = $this->root . '/data/phone_index.json';
+        $d = is_file($f) ? json_decode((string) file_get_contents($f), true) : null;
+
+        return is_array($d) && isset($d['built'], $d['map']) ? $d : null;
+    }
+
+    /** Read every client from UISP and save a new phone index; null when UISP did not answer. */
+    public function rebuildIndex(): ?array
+    {
+        $ucrm = $this;
+        $idx = Bridge::buildIndex(function (int $limit, int $offset) use ($ucrm) {
+            return $ucrm->get('clients?limit=' . $limit . '&offset=' . $offset);
+        }, time());
+        if ($idx === null) {
+            $this->log('index: UISP did not answer');
+
+            return null;
+        }
+        @mkdir($this->root . '/data', 0775, true);
+        $tmp = $this->root . '/data/phone_index.json.tmp';
+        if (@file_put_contents($tmp, json_encode($idx)) !== false) {
+            @rename($tmp, $this->root . '/data/phone_index.json');
+        }
+        $this->log('index: ' . $idx['clients'] . ' clients, ' . count($idx['map']) . ' numbers' . ($idx['complete'] ? '' : ' (INCOMPLETE: too many clients)'));
+
+        return $idx;
+    }
+
+    /** The index, rebuilt first when missing or older than Bridge::INDEX_MAX_AGE. */
+    public function freshIndex(): ?array
+    {
+        $idx = $this->index();
+        if ($idx === null || time() - (int) $idx['built'] > Bridge::INDEX_MAX_AGE) {
+            $idx = $this->rebuildIndex() ?: $idx;
+        }
+
+        return $idx;
+    }
+
     /** The signed-in UISP user (null when not signed in), from /current-user with the browser's UISP cookies. */
     public function currentUser(): ?array
     {
