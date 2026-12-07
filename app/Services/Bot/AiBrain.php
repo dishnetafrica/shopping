@@ -964,9 +964,12 @@ class AiBrain
             $digits = preg_replace('/[^0-9]/', '', $from);
             if ($digits === '') return '';
 
+            $isp = \App\Support\Vertical::of($tenant) === \App\Support\Vertical::ISP;
             $q = \App\Models\Quotation::where('tenant_id', $tenant->id)
                 ->where('customer_phone', $digits)
                 ->whereNotIn('status', ['converted', 'declined', 'expired', 'archived'])
+                // Internet provider: a quotation past its date is not offered for acceptance (Codex on #191).
+                ->when($isp, fn ($w) => $w->where(fn ($v) => $v->whereNull('valid_until')->orWhere('valid_until', '>=', now()->toDateString())))
                 ->with('items')
                 ->orderByDesc('id')->first();
             if (! $q) return '';
@@ -979,6 +982,15 @@ class AiBrain
             }
             $itemsTxt = $items ? implode('; ', $items) : '(the items already listed on the quotation)';
             $valid    = $q->valid_until ? (' valid until ' . $q->valid_until->toDateString()) : '';
+
+            // Internet provider: no order and no delivery; a yes goes to the salesperson (live, 7 Dec 2026: "treat it as
+            // confirmed" became "Your order is confirmed"). Not tied to the shop's auto-convert setting (Codex on #191).
+            if ($isp) {
+                return "\n\nOUTSTANDING QUOTATION FOR THIS CUSTOMER: {$q->quote_no} — {$cur} {$total}{$valid}. Items: {$itemsTxt}. "
+                    . 'If they talk about accepting, paying or installing, THIS is the quotation they mean: do not ask again what they want. '
+                    . 'When the customer CLEARLY says yes to buying it (accepts, asks to proceed, or to book the installation), append the hidden line <<ACCEPT_QUOTE>> as the VERY LAST thing in your reply: it tells their salesperson, who calls to confirm coverage at their location, the installation date and payment. '
+                    . 'It does NOT create an order: never say an order, a booking or an installation is confirmed. A request to resend the quotation, a question about it, or a request to change it is NOT acceptance.';
+            }
 
             $acceptLine = (bool) $tenant->setting('bot_quote_autoconvert', true)
                 ? ' When the customer has CLEARLY accepted this quotation — confirming, approving, asking to proceed, or asking to deliver it (e.g. "please deliver today", "confirm", "yes go ahead", "ok send it") — append the hidden line <<ACCEPT_QUOTE>> as the VERY LAST thing in your reply. That line turns THIS quotation into a confirmed order and notifies the team; do NOT create a new quotation for it. Emit it ONLY on clear acceptance, and only once. If they are only asking a question about the quote, do not emit it.'
@@ -1029,7 +1041,10 @@ class AiBrain
             if (! $q) {
                 \App\Support\BotTrace::log($tenant->id, 'accept_quote_none', $from, $wantNo ?: '(latest)', null);
 
-                return $stripped;
+                // Internet provider: no open, valid quotation (expired): never "order confirmed" (Codex on #191).
+                return \App\Support\Vertical::of($tenant) === \App\Support\Vertical::ISP
+                    ? app(\App\Services\Isp\IspAutoQuote::class)->acceptedNone($tenant, $from, $stripped)
+                    : $stripped;
             }
             // Internet provider: never an order from the chat; the salesperson confirms coverage, date and payment.
             if (\App\Support\Vertical::of($tenant) === \App\Support\Vertical::ISP) {

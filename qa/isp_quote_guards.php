@@ -44,6 +44,9 @@ $lines = ['Starlink Mini (Gen 4)', 'Starlink Residential Plan + High-Speed Boost
 $texts = ['It can connect 18 people', 'let the number users reach 45 minimal', 'Yes'];
 chk('live: 45 users on the Mini → offer the Standard', A::miniTooSmall($lines, $kits, 45, $texts, 30), ['kit' => 'Starlink Standard Kit', 'users' => 45]);
 chk('18 users: the Mini is fine', A::miniTooSmall($lines, $kits, 18, $texts, 30), null);
+chk('a clear choice of the Mini', [A::choseMini(['I want the mini']), A::choseMini(['Mini please']), A::choseMini(['The mini']), A::choseMini(['we will take the Starlink Mini kit']), A::choseMini(['Mini is fine for me'])], [true, true, true, true, true]);
+chk('a question or a refusal is not a choice (Codex on #191)', [A::choseMini(['Is the mini enough for 45 users?']), A::choseMini(["I don't want the Mini"]), A::choseMini(['not the mini, something bigger']), A::choseMini(['what is the difference between mini and standard'])], [false, false, false, false]);
+chk('a question about the Mini does not stop the Standard offer', A::miniTooSmall($lines, $kits, 45, ['Is the mini enough?', '45 users'], 30), ['kit' => 'Starlink Standard Kit', 'users' => 45]);
 chk('they asked for the Mini by name: their choice stands', A::miniTooSmall($lines, $kits, 45, ['I want the mini', '45 users'], 30), null);
 chk('the Standard already chosen', A::miniTooSmall(['Starlink Standard Kit', 'Starlink Residential Plan + High-Speed Boost'], $kits, 45, $texts, 30), null);
 chk('no other kit to offer', A::miniTooSmall($lines, ['Starlink Mini (Gen 4)'], 45, $texts, 30), null);

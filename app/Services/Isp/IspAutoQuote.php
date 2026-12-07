@@ -317,10 +317,8 @@ class IspAutoQuote
         if ($max <= 0 || $users < $max || ! array_filter($lineNames, $isMini)) {
             return null;
         }
-        foreach ($customerTexts as $t) {
-            if (preg_match('/\bmini\b/i', (string) $t)) {
-                return null;                                 // their own choice
-            }
+        if (self::choseMini($customerTexts)) {
+            return null;                                     // their own choice
         }
         $others = array_values(array_filter($kits, fn ($k) => ! $isMini($k)));
         $std = array_values(array_filter($others, fn ($k) => (bool) preg_match('/\bstandard\b/i', (string) $k)));
@@ -355,6 +353,28 @@ class IspAutoQuote
         return (bool) (preg_match(self::SENT_NOW, $sentence) || (! $hadQuote && preg_match(self::SENT_BEFORE, $sentence)) || ($orders && preg_match(self::ORDER_CLAIM, $sentence)));
     }
 
+    /**
+     * PURE. Did the customer clearly choose the Mini ("I want the Mini", "Mini please", "the mini")? A question about it
+     * ("is the mini enough?") or a refusal ("not the mini") is not a choice (Codex on #191).
+     */
+    public static function choseMini(array $customerTexts): bool
+    {
+        foreach ($customerTexts as $t) {
+            $t = mb_strtolower(trim((string) $t));
+            if (! preg_match('/\bmini\b/u', $t) || str_contains($t, '?')) {
+                continue;
+            }
+            if (preg_match('/\b(no|not|don\'?t|dont|do not|never|instead of|rather than|without|other than)\b[^.!]{0,25}\bmini\b/u', $t)) {
+                continue;
+            }
+            if (preg_match('/\b(i want|i need|i\'ll take|i will take|i take|give me|i prefer|i choose|i\'d like|i would like|go with|take the|we want|we need|we\'ll take|we prefer|i\'ll go|i will go|buy)\b[^.!]{0,25}\bmini\b|\bmini\b[^.!]{0,15}\b(please|is fine|is ok(?:ay)?|is good|for me|will do)\b|^(?:the |a |starlink )*mini(?: kit| gen ?4| \(gen 4\))?\s*[.!]*$/u', $t)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** PURE. Does the reply say a quotation is here (or was sent, when none was)? */
     public static function claimsQuoteSent(string $text, bool $hadQuote = false): bool
     {
@@ -375,11 +395,11 @@ class IspAutoQuote
         return trim(implode(' ', $kept));
     }
 
-    /** Was this customer sent a quotation in the last 14 days? */
+    /** Was this customer really sent a quotation PDF in the last 14 days? Delivered, not just saved (Codex on #191). */
     private function hadQuote(Tenant $tenant, string $from): bool
     {
-        return \App\Models\Quotation::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('customer_phone', $this->digits($from))
-            ->where('created_at', '>=', now()->subDays(14))->exists();
+        return \App\Models\Message::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('customer_phone', $this->digits($from))
+            ->where('direction', 'out')->where('meta->kind', 'quotation')->where('created_at', '>=', now()->subDays(14))->exists();
     }
 
     /** A quotation was claimed but none was made: the claim goes, the salesperson is asked to send it (once in 30 minutes). */
@@ -418,6 +438,29 @@ class IspAutoQuote
         $when = $opens !== null ? " when our office opens ({$opens})" : ' shortly';
 
         return trim(self::withoutSentClaims($reply, true) . "\n\n" . "Thank you! {$who} will call you{$when} to confirm coverage at your exact location, the installation date and payment.");
+    }
+
+    /**
+     * The customer said yes, but there is no open, valid quotation (expired, or none): no order, no "confirmed"; the
+     * salesperson is asked (once a day) to send a new quotation (Codex on #191).
+     */
+    public function acceptedNone(Tenant $tenant, string $from, string $reply): string
+    {
+        $owner = null;
+        try {
+            $owner = $this->owners->ownerForEnquiry($tenant, $from, null);
+        } catch (\Throwable $e) {
+            report($e);
+        }
+        $opens = IspSalesTurn::opensAt($tenant);
+        if (\Illuminate\Support\Facades\Cache::add("isp_quote_accepted_none:{$tenant->id}:{$from}", 1, now()->addDay())) {
+            $this->alert($tenant, $owner, "\u{2705} " . CallbackNumber::label($tenant, $from) . ' wants to go ahead, but has no valid quotation (it expired). Please send a new quotation and call them. Nothing was ordered automatically.');
+        }
+        BotTrace::log($tenant->id, 'isp', $from, 'isp_quote_accepted', 'no valid quotation');
+        $who = $owner && trim((string) $owner->name) !== '' ? '*' . trim((string) $owner->name) . '*, your salesperson,' : 'Your salesperson';
+        $when = $opens !== null ? " when our office opens ({$opens})" : ' shortly';
+
+        return trim(self::withoutSentClaims($reply, false) . "\n\n" . "Thank you! {$who} will send you an up-to-date quotation and call you{$when} to confirm coverage, the installation date and payment.");
     }
 
     /** PURE. The model's text minus any sentence saying a quotation is here or on its way (none is). */

@@ -101,6 +101,61 @@ class IspQuoteGuardsTest extends TestCase
         Bus::assertDispatchedTimes(NotifyOwner::class, 1);   // once per quotation
     }
 
+    public function test_a_yes_to_an_expired_quotation_is_never_confirmed(): void
+    {
+        Bus::fake([NotifyOwner::class]);
+        $t = $this->business();
+        Quotation::create(['tenant_id' => $t->id, 'quote_no' => 'ORD-Q-OLD', 'customer_phone' => self::CUSTOMER, 'currency' => 'USD', 'total' => 380,
+            'status' => 'sent', 'source' => 'bot', 'valid_until' => now()->subDays(2)->toDateString()]);
+        $accept = new \ReflectionMethod(AiBrain::class, 'acceptQuote');
+        $accept->setAccessible(true);
+
+        $out = (string) $accept->invoke(app(AiBrain::class), $t, self::CUSTOMER, "Great! Your order is confirmed.\n<<ACCEPT_QUOTE>>");
+
+        $this->assertSame(0, Order::withoutGlobalScopes()->where('tenant_id', $t->id)->count());
+        $this->assertStringNotContainsString('order is confirmed', $out);
+        $this->assertStringContainsString('will send you an up-to-date quotation', $out);
+        Bus::assertDispatched(NotifyOwner::class, fn ($j) => $j->to === '211922000003' && str_contains($j->text, 'has no valid quotation'));
+    }
+
+    public function test_the_internet_provider_is_told_how_to_accept_even_with_shop_auto_convert_off(): void
+    {
+        $t = $this->business(['bot_quote_autoconvert' => false]);
+        Quotation::create(['tenant_id' => $t->id, 'quote_no' => 'ORD-Q-OPEN', 'customer_phone' => self::CUSTOMER, 'currency' => 'USD', 'total' => 380,
+            'status' => 'sent', 'source' => 'bot', 'valid_until' => now()->addDays(5)->toDateString()]);
+        $block = new \ReflectionMethod(AiBrain::class, 'outstandingQuoteBlock');
+        $block->setAccessible(true);
+
+        $b = (string) $block->invoke(app(AiBrain::class), $t, self::CUSTOMER);
+
+        $this->assertStringContainsString('ORD-Q-OPEN', $b);
+        $this->assertStringContainsString('<<ACCEPT_QUOTE>>', $b, 'Codex on #191: not tied to the shop setting');
+        $this->assertStringContainsString('never say an order, a booking or an installation is confirmed', $b);
+        $this->assertStringContainsString('A request to resend the quotation', $b);
+        $this->assertStringNotContainsString('treat it as confirmed', $b);
+        $this->assertStringNotContainsString('delivery area', $b);
+
+        Quotation::where('quote_no', 'ORD-Q-OPEN')->update(['valid_until' => now()->subDay()->toDateString()]);
+        $this->assertSame('', (string) $block->invoke(app(AiBrain::class), $t, self::CUSTOMER), 'an expired quotation is not offered');
+    }
+
+    public function test_i_sent_you_the_quotation_is_untrue_when_it_was_saved_but_never_delivered(): void
+    {
+        Bus::fake([NotifyOwner::class]);
+        $t = $this->business();
+        Quotation::create(['tenant_id' => $t->id, 'quote_no' => 'ORD-Q-UNSENT', 'customer_phone' => self::CUSTOMER, 'currency' => 'USD', 'total' => 380,
+            'status' => 'sent', 'source' => 'bot', 'valid_until' => now()->addDays(5)->toDateString()]);
+        $gw = $this->gateway();
+
+        $r = $this->capture($t, $gw, 'I have sent you the quotation earlier.');
+        $this->assertStringContainsString(IspAutoQuote::SENT_LATER, $r['reply'], 'saved, not delivered: the claim goes');
+        Bus::assertDispatched(NotifyOwner::class, fn ($j) => str_contains($j->text, 'quotation the bot could not prepare'));
+
+        Message::create(['tenant_id' => $t->id, 'customer_phone' => self::CUSTOMER, 'instance' => $t->whatsapp_instance, 'direction' => 'out', 'sender' => 'bot',
+            'body' => '[quotation ORD-Q-UNSENT] ...', 'meta' => ['via' => 'ai', 'kind' => 'quotation', 'quote_no' => 'ORD-Q-UNSENT']]);
+        $this->assertSame('I have sent you the quotation earlier.', $this->capture($t, $gw, 'I have sent you the quotation earlier.')['reply'], 'delivered: true, untouched');
+    }
+
     public function test_a_shop_still_converts_an_accepted_quotation(): void
     {
         $t = Tenant::factory()->create(['settings' => ['vertical' => 'grocery', 'currency' => 'USD']]);
