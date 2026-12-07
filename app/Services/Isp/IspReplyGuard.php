@@ -19,6 +19,9 @@ final class IspReplyGuard
 {
     public const PRICE_NOTE = 'Your salesperson will confirm the exact price in a written quotation.';
 
+    /** A sentence about a total: there a sum of real prices (or a quantity of one) is allowed (live, 7 Dec 2026). */
+    private const TOTAL_WORDS = '/(\btotal\b|\bsum\b|\baltogether\b|\bcombined\b|\bin all\b|\bplus\b|[+=])/iu';
+
     public const COVERAGE_NOTE = 'We will confirm coverage at your exact location; a site survey may be needed.';
 
     private const COVERAGE_CLAIM = '/\b(we (?:do |also |already )?(?:cover|serve|reach)|(?:is|are) (?:fully |already )?(?:covered|within (?:our )?(?:coverage|network|range))|(?:we )?have (?:coverage|fib(?:er|re)|network|service) (?:in|at|there|around)|(?:fib(?:er|re)|starlink|service|internet|connection|coverage) is (?:available|active) (?:in|at|there|around|where)|available (?:in|at) your (?:area|location|place)|in our coverage)\b/u';
@@ -44,7 +47,7 @@ final class IspReplyGuard
             foreach ($lines as $li => $line) {
                 $kept = [];
                 foreach (self::sentences($line) as $sentence) {
-                    if (self::unknownAmount($sentence, $allowedAmounts)) {
+                    if (self::unknownAmount($sentence, self::allowedIn($sentence, $allowedAmounts))) {
                         $price++;
                         $removed[] = trim($sentence);
                         continue;
@@ -88,7 +91,7 @@ final class IspReplyGuard
                     if (trim($sentence) === '') {
                         continue;
                     }
-                    if (self::unknownAmount($sentence, $allowedAmounts)) {
+                    if (self::unknownAmount($sentence, self::allowedIn($sentence, $allowedAmounts))) {
                         $out[] = ['kind' => 'price', 'sentence' => trim($sentence)];
                     } elseif (self::claimsCoverage($sentence, $coveredPlaces)) {
                         $out[] = ['kind' => 'coverage', 'sentence' => trim($sentence)];
@@ -114,6 +117,41 @@ final class IspReplyGuard
         }
 
         return true;
+    }
+
+    /** The amounts a sentence may state: in a sentence about a total, also their sums and quantities. */
+    private static function allowedIn(string $sentence, array $allowed): array
+    {
+        return preg_match(self::TOTAL_WORDS, $sentence) ? self::totals($allowed) : $allowed;
+    }
+
+    /**
+     * PURE. The allowed amounts plus what a customer's total can be made of them: any 2 or 3 of them added
+     * (one-time kit + accessory, or kit + plan), and 2 to 10 of one (a quantity). Only used in a sentence about
+     * a total (TOTAL_WORDS), so an invented price that happens to equal a sum is still removed elsewhere.
+     *
+     * @return float[]
+     */
+    public static function totals(array $allowed): array
+    {
+        $a = array_values(array_unique(array_filter(array_map(fn ($v) => round((float) $v, 2), $allowed), fn ($v) => $v > 0)));
+        $n = count($a);
+        $out = $a;
+        for ($i = 0; $i < $n; $i++) {
+            for ($k = 2; $k <= 10; $k++) {
+                $out[] = round($a[$i] * $k, 2);
+            }
+            for ($j = $i + 1; $j < $n; $j++) {
+                $out[] = round($a[$i] + $a[$j], 2);
+                if ($n <= 80) {
+                    for ($m = $j + 1; $m < $n; $m++) {
+                        $out[] = round($a[$i] + $a[$j] + $a[$m], 2);
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($out));
     }
 
     private static function unknownAmount(string $sentence, array $allowed): bool

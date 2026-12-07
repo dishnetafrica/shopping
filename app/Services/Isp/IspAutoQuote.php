@@ -33,6 +33,14 @@ class IspAutoQuote
 {
     public const HANDOFF = 'Your salesperson will prepare your quotation and send it to you shortly.';
 
+    /** The model said a quotation was here, but none was made (live, 7 Dec 2026: "here is your updated quotation", nothing came). */
+    public const SENT_LATER = 'Your salesperson will send you the updated quotation shortly.';
+
+    /** About this many users or more: the Standard kit, not the Mini (published: "Standard … for a hotspot expecting 30+ users"). */
+    public const MINI_MAX_USERS = 30;
+
+    public const MINI_TOO_SMALL = 'For about %d people using it at the same time, the *%s* is the right kit: the Mini is made for fewer users. Shall I prepare your quotation with the *%s* instead?';
+
     public const LARGE = 'For a setup of about %d users you need a business plan, which your salesperson prices for you. They will prepare a custom quotation and contact you shortly.';
 
     public function __construct(private QuotationService $quotes, private OrderCalculator $calc, private SalesOwnership $owners) {}
@@ -47,6 +55,14 @@ class IspAutoQuote
     {
         $pos = stripos($reply, '<<QUOTE');
         if ($pos === false || ! self::enabled($tenant)) {
+            // No quotation was made this turn: the reply may not say one is here (live, 7 Dec 2026).
+            if (self::enabled($tenant)) {
+                $had = $this->hadQuote($tenant, $from);
+                if (self::claimsQuoteSent($reply, $had)) {
+                    return ['reply' => $this->missingQuote($tenant, $from, trim((string) ($convo->customer_name ?? '')), $reply, $had), 'sent' => false];
+                }
+            }
+
             return ['reply' => $reply, 'sent' => false];
         }
         $end = strpos($reply, '>>', $pos);
@@ -72,6 +88,18 @@ class IspAutoQuote
                 QuotationPipeline::stage($tenant->id, $from, 'isp_handoff', false, '', "large setup: {$users} users");
 
                 return ['reply' => $this->handoff($tenant, $from, $name, $clean, "has a large setup (about {$users} users) — prepare a custom (Priority) quotation", sprintf(self::LARGE, $users)), 'sent' => false];
+            }
+            // 30+ users on the Mini: the published guidance is the Standard kit (live, 7 Dec 2026: 45 users were quoted
+            // the Mini). The customer's own choice of the Mini stands; the salesperson confirms it.
+            if ($plan['ok']) {
+                $texts = $this->customerTexts($tenant, $from);
+                $mini = self::miniTooSmall(array_column($plan['lines'], 'name'), IspQuotePlan::kits($catalogue), IspQuotePlan::users($texts), $texts,
+                    (int) $tenant->setting('isp_mini_max_users', self::MINI_MAX_USERS));
+                if ($mini !== null) {
+                    QuotationPipeline::stage($tenant->id, $from, 'isp_mini_too_small', false, '', "{$mini['users']} users: offered {$mini['kit']}");
+
+                    return ['reply' => trim(self::withoutQuoteClaims($clean) . "\n\n" . sprintf(self::MINI_TOO_SMALL, $mini['users'], $mini['kit'], $mini['kit'])), 'sent' => false];
+                }
             }
             // A Starlink plan with no kit: no subscription alone (DishNet, 21 Nov 2026). The customer chooses
             // the kit — the bot asks, nothing is priced, nobody needs alerting yet.
@@ -274,6 +302,165 @@ class IspAutoQuote
             . ($opens !== null ? "\n\u{1F319} Sent after office hours: contact them when the office opens ({$opens})." : ''));
 
         return trim(self::withoutQuoteClaims($clean) . "\n\n" . self::timed($line, $opens));
+    }
+
+    /**
+     * PURE. The Mini was chosen for a setup the Mini is not suggested for: the Standard kit to offer, and the users.
+     * Null when the Mini is not on the quotation, fewer users were mentioned, the customer asked for the Mini by
+     * name, or there is no other kit to offer.
+     *
+     * @return array{kit:string,users:int}|null
+     */
+    public static function miniTooSmall(array $lineNames, array $kits, int $users, array $customerTexts, int $max): ?array
+    {
+        $isMini = fn ($n) => (bool) preg_match('/\bmini\b/i', (string) $n);
+        if ($max <= 0 || $users < $max || ! array_filter($lineNames, $isMini)) {
+            return null;
+        }
+        if (self::choseMini($customerTexts)) {
+            return null;                                     // their own choice
+        }
+        $others = array_values(array_filter($kits, fn ($k) => ! $isMini($k)));
+        $std = array_values(array_filter($others, fn ($k) => (bool) preg_match('/\bstandard\b/i', (string) $k)));
+        $kit = $std[0] ?? ($others[0] ?? null);
+
+        return $kit === null ? null : ['kit' => (string) $kit, 'users' => $users];
+    }
+
+    /** Words that may stand between "here is" and "quotation" in a claim that one is attached. */
+    private const FILLER = '(?:(?:your|the|a|an|updated|new|revised|full|pdf|again|it|for you|now)\s+){0,4}';
+
+    /** "Here is your updated quotation", "resending the quotation": none was made this turn, so always untrue here. */
+    private const SENT_NOW = '/\b(here is|here\'s|here it is|attached is|i have attached|i\'ve attached|resend(?:ing)?|sending you|i am sending|i\'m sending)\s+' . self::FILLER . '(quotation|quote)\b|\b(quotation|quote)\s+(?:is|has been) attached\b/iu';
+
+    /** "I have sent you the quotation": true only when this customer really has a recent quotation. */
+    private const SENT_BEFORE = '/\b(i have sent|i\'ve sent|i sent|we sent|we have sent|sent you)\s+' . self::FILLER . '(quotation|quote)\b|\b(quotation|quote)\b.{0,20}\b(has been sent|was sent|sent to you)\b/iu';
+
+    private const ORDER_CLAIM = '/\b(order|booking|installation)\b.{0,25}\b(is |has been |was )?(confirmed|placed|created|booked)\b|\bconfirmed your (order|booking)\b/iu';
+
+    /** PURE. The reply's sentences; a question ("Shall I send you the quotation?") is never a claim. */
+    private static function claimSentences(string $text): array
+    {
+        return preg_split('/(?<=[.!?\x{1F4C4}])\s+/u', trim(preg_replace('/<<[A-Z_]+.*?>>/s', '', $text) ?? $text)) ?: [];
+    }
+
+    private static function isClaim(string $sentence, bool $hadQuote, bool $orders): bool
+    {
+        if (str_ends_with(rtrim($sentence), '?')) {
+            return false;
+        }
+
+        return (bool) (preg_match(self::SENT_NOW, $sentence) || (! $hadQuote && preg_match(self::SENT_BEFORE, $sentence)) || ($orders && preg_match(self::ORDER_CLAIM, $sentence)));
+    }
+
+    /**
+     * PURE. Did the customer clearly choose the Mini ("I want the Mini", "Mini please", "the mini")? A question about it
+     * ("is the mini enough?") or a refusal ("not the mini") is not a choice (Codex on #191).
+     */
+    public static function choseMini(array $customerTexts): bool
+    {
+        foreach ($customerTexts as $t) {
+            $t = mb_strtolower(trim((string) $t));
+            if (! preg_match('/\bmini\b/u', $t) || str_contains($t, '?')) {
+                continue;
+            }
+            if (preg_match('/\b(no|not|don\'?t|dont|do not|never|instead of|rather than|without|other than)\b[^.!]{0,25}\bmini\b/u', $t)) {
+                continue;
+            }
+            if (preg_match('/\b(i want|i need|i\'ll take|i will take|i take|give me|i prefer|i choose|i\'d like|i would like|go with|take the|we want|we need|we\'ll take|we prefer|i\'ll go|i will go|buy)\b[^.!]{0,25}\bmini\b|\bmini\b[^.!]{0,15}\b(please|is fine|is ok(?:ay)?|is good|for me|will do)\b|^(?:the |a |starlink )*mini(?: kit| gen ?4| \(gen 4\))?\s*[.!]*$/u', $t)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** PURE. Does the reply say a quotation is here (or was sent, when none was)? */
+    public static function claimsQuoteSent(string $text, bool $hadQuote = false): bool
+    {
+        foreach (self::claimSentences($text) as $sentence) {
+            if (self::isClaim($sentence, $hadQuote, false)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** PURE. The text without untrue claims that a quotation was sent or that an order was confirmed. */
+    public static function withoutSentClaims(string $text, bool $hadQuote = false): string
+    {
+        $kept = array_filter(self::claimSentences($text), fn ($s) => ! self::isClaim($s, $hadQuote, true));
+
+        return trim(implode(' ', $kept));
+    }
+
+    /** Was this customer really sent a quotation PDF in the last 14 days? Delivered, not just saved (Codex on #191). */
+    private function hadQuote(Tenant $tenant, string $from): bool
+    {
+        return \App\Models\Message::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('customer_phone', $this->digits($from))
+            ->where('direction', 'out')->where('meta->kind', 'quotation')->where('created_at', '>=', now()->subDays(14))->exists();
+    }
+
+    /** A quotation was claimed but none was made: the claim goes, the salesperson is asked to send it (once in 30 minutes). */
+    private function missingQuote(Tenant $tenant, string $from, string $name, string $reply, bool $hadQuote): string
+    {
+        $clean = self::withoutSentClaims($reply, $hadQuote);
+        BotTrace::log($tenant->id, 'isp', $from, 'isp_quote_claimed', 'no quotation was made: claim removed');
+        if (! \Illuminate\Support\Facades\Cache::add("isp_quote_claimed:{$tenant->id}:{$from}", 1, now()->addMinutes(30))) {
+            return trim($clean . "\n\n" . self::timed(self::SENT_LATER, IspSalesTurn::opensAt($tenant)));
+        }
+
+        return $this->handoff($tenant, $from, $name, $clean, 'asked for an (updated) quotation the bot could not prepare — please send it', self::SENT_LATER);
+    }
+
+    /**
+     * The customer said yes to a quotation (the model's <<ACCEPT_QUOTE>>). An Internet provider's sale needs a
+     * coverage check, an installation date and payment, so no order is made from the chat (live, 7 Dec 2026: "Yes,
+     * please" — to resend the paper — became Order ORD-5 with a "before we deliver" message). The salesperson is
+     * told, once per quotation; the customer is told they will call.
+     */
+    public function accepted(Tenant $tenant, string $from, \App\Models\Quotation $q, string $reply): string
+    {
+        $owner = null;
+        try {
+            $owner = $this->owners->ownerForEnquiry($tenant, $from, trim((string) $q->customer_name) ?: null);
+        } catch (\Throwable $e) {
+            report($e);
+        }
+        $opens = IspSalesTurn::opensAt($tenant);
+        if (\Illuminate\Support\Facades\Cache::add("isp_quote_accepted:{$tenant->id}:{$q->quote_no}", 1, now()->addDay())) {
+            $this->alert($tenant, $owner, "\u{2705} " . CallbackNumber::label($tenant, $from) . " said YES to quotation {$q->quote_no}. Call them to confirm coverage at their location, the installation date and payment. Nothing was ordered automatically."
+                . ($opens !== null ? "\n\u{1F319} Sent after office hours: call them when the office opens ({$opens})." : ''));
+        }
+        BotTrace::log($tenant->id, 'isp', $from, 'isp_quote_accepted', (string) $q->quote_no);
+        $who = $owner && trim((string) $owner->name) !== '' ? '*' . trim((string) $owner->name) . '*, your salesperson,' : 'Your salesperson';
+        $when = $opens !== null ? " when our office opens ({$opens})" : ' shortly';
+
+        return trim(self::withoutSentClaims($reply, true) . "\n\n" . "Thank you! {$who} will call you{$when} to confirm coverage at your exact location, the installation date and payment.");
+    }
+
+    /**
+     * The customer said yes, but there is no open, valid quotation (expired, or none): no order, no "confirmed"; the
+     * salesperson is asked (once a day) to send a new quotation (Codex on #191).
+     */
+    public function acceptedNone(Tenant $tenant, string $from, string $reply): string
+    {
+        $owner = null;
+        try {
+            $owner = $this->owners->ownerForEnquiry($tenant, $from, null);
+        } catch (\Throwable $e) {
+            report($e);
+        }
+        $opens = IspSalesTurn::opensAt($tenant);
+        if (\Illuminate\Support\Facades\Cache::add("isp_quote_accepted_none:{$tenant->id}:{$from}", 1, now()->addDay())) {
+            $this->alert($tenant, $owner, "\u{2705} " . CallbackNumber::label($tenant, $from) . ' wants to go ahead, but has no valid quotation (it expired). Please send a new quotation and call them. Nothing was ordered automatically.');
+        }
+        BotTrace::log($tenant->id, 'isp', $from, 'isp_quote_accepted', 'no valid quotation');
+        $who = $owner && trim((string) $owner->name) !== '' ? '*' . trim((string) $owner->name) . '*, your salesperson,' : 'Your salesperson';
+        $when = $opens !== null ? " when our office opens ({$opens})" : ' shortly';
+
+        return trim(self::withoutSentClaims($reply, false) . "\n\n" . "Thank you! {$who} will send you an up-to-date quotation and call you{$when} to confirm coverage, the installation date and payment.");
     }
 
     /** PURE. The model's text minus any sentence saying a quotation is here or on its way (none is). */
