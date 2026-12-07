@@ -1031,6 +1031,10 @@ class AiBrain
 
                 return $stripped;
             }
+            // Internet provider: never an order from the chat; the salesperson confirms coverage, date and payment.
+            if (\App\Support\Vertical::of($tenant) === \App\Support\Vertical::ISP) {
+                return app(\App\Services\Isp\IspAutoQuote::class)->accepted($tenant, $from, $q, $stripped);
+            }
 
             // Kill-switch: when auto-convert is off, don't create the order — flag the acceptance so
             // a human converts it in Quotations. Still far better than the bot re-asking for items.

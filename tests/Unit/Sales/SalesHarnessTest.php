@@ -173,4 +173,9 @@ class SalesHarnessTest extends TestCase
     {
         $this->harness('ucrm_bridge.php');
     }
+
+    public function test_no_false_quotation_no_mini_for_30_plus_users_and_totals_of_real_prices(): void
+    {
+        $this->harness('isp_quote_guards.php');
+    }
 }

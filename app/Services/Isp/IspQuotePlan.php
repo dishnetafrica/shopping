@@ -263,7 +263,8 @@ final class IspQuotePlan
             $t = preg_replace('/(?<=\d)o|o(?=\d)/u', '0', $t) ?? $t;   // "3o users" typed with a letter o
             $t = self::wordsToDigits($t);                                // "fifty people", "two hundred users"
             preg_match_all('/(\d[\d,]*)\s*\+?\s*(?:\w+\s+){0,2}?(?:' . $who . ')\b/u', $t, $a);
-            preg_match_all('/\b(?:' . $who . ')\s*(?:of|about|around|:|=|is|are)?\s*(\d[\d,]*)/u', $t, $b);
+            // "users reach 45", "people will be 40", "users up to 45" (live, 7 Dec 2026: "let the number users reach 45").
+            preg_match_all('/\b(?:' . $who . ')\s*(?:of|about|around|approximately|:|=|is|are|reach(?:es|ing)?(?: to)?|will (?:be|reach)|would be|up to|to|at least|minimum|maximum|max|min)?\s*(?:about|around)?\s*(\d[\d,]*)/u', $t, $b);
             foreach (array_merge($a[1], $b[1]) as $n) {
                 $max = max($max, (int) str_replace(',', '', $n));
             }
