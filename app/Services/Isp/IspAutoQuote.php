@@ -75,6 +75,8 @@ class IspAutoQuote
         return $this->captureOne($tenant, $convo, $from, $reply, $gateway);
     }
 
+    public const OTHERS_LATER = 'Your salesperson will send you the other quotations shortly.';
+
     /** The most quotations made from one reply ("both", "the three options"). */
     public const MAX_QUOTES = 3;
 
@@ -113,6 +115,14 @@ class IspAutoQuote
             if ($i === 0 && ! $r['sent'] && $text !== '') {
                 $text = '';                                  // the text went with the first answer already
             }
+        }
+        // More lines than are made at once: the rest go to the salesperson, and the customer is told (Codex on #192).
+        $rest = array_slice($blocks, self::MAX_QUOTES);
+        if ($rest) {
+            $asked = implode(' / ', array_map(fn ($b) => implode(', ', array_map(fn ($i) => $i['qty'] . ' x ' . $i['name'], IspQuotePlan::items($b))), $rest));
+            $name = trim((string) ($convo->customer_name ?? '')) ?: IspQuotePlan::customerName($blocks[0]);
+            $other[] = $this->handoff($tenant, $from, $name, '', 'asked for ' . count($blocks) . ' quotations; the bot sent the first ' . self::MAX_QUOTES
+                . ' — please send the other ' . count($rest) . ' (' . mb_substr($asked, 0, 300) . ')', self::OTHERS_LATER);
         }
         if ($after !== null && $sent > 1) {
             $after = str_replace('Here is your quotation', 'Here are your quotations', $after);

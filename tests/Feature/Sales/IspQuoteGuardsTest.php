@@ -238,6 +238,23 @@ class IspQuoteGuardsTest extends TestCase
         $this->assertSame(1, substr_count($r['reply'], 'will call you'), 'one closing message, not two');
     }
 
+    public function test_more_quotation_lines_than_are_made_at_once_go_to_the_salesperson(): void
+    {
+        Bus::fake([NotifyOwner::class]);
+        $t = $this->business();
+        $gw = $this->gateway();
+        $line = fn (string $kit) => "<<QUOTE {\"items\":[{\"name\":\"{$kit}\",\"qty\":1},{\"name\":\"Starlink Plan Test\",\"qty\":1}]}>>";
+
+        $r = $this->capture($t, $gw, "Here are the options.\n" . $line('Starlink Mini Test') . "\n" . $line('Starlink Standard Test')
+            . "\n<<QUOTE {\"items\":[{\"name\":\"Starlink Mini Test\",\"qty\":2},{\"name\":\"Starlink Plan Test\",\"qty\":2}]}>>\n"
+            . "<<QUOTE {\"items\":[{\"name\":\"Starlink Standard Test\",\"qty\":2},{\"name\":\"Starlink Plan Test\",\"qty\":2}]}>>");
+
+        $this->assertCount(IspAutoQuote::MAX_QUOTES, $gw->docs);
+        $this->assertStringContainsString(IspAutoQuote::OTHERS_LATER, $r['reply'], 'the customer is told the rest is coming');
+        Bus::assertDispatched(NotifyOwner::class, fn ($j) => str_contains($j->text, 'asked for 4 quotations; the bot sent the first 3')
+            && str_contains($j->text, '2 x Starlink Standard Test'));
+    }
+
     public function test_the_customers_own_choice_of_the_mini_stands(): void
     {
         Bus::fake([NotifyOwner::class]);
