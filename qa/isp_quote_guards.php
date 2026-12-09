@@ -33,6 +33,18 @@ chk('"here is" is untrue even with an earlier quotation (none made now)', A::cla
 chk('a hidden marker line is not read', A::claimsQuoteSent("Thanks!\n<<ACCEPT_QUOTE {\"quote_no\":\"Q1\"}>>"), false);
 chk('live 20:30 "Your order is confirmed": removed', A::withoutSentClaims('Great! Your order is confirmed. Here is the updated quotation 📄 Your salesperson will contact you tomorrow.', true), 'Great! Your salesperson will contact you tomorrow.');
 
+echo "== two quotations in one reply (live, 8 Dec 2026)\n";
+$live4 = "Thank you, Samuel Kenyi! I'll prepare the quotations for both options now.\n\nHere is your quotation for the Starlink Mini (Gen 4) kit 📄\n<<QUOTE {\"items\":[{\"name\":\"Starlink Mini (Gen 4)\",\"qty\":1}]}>>\nAnd here is your quotation for the Starlink Standard kit 📄\n\n\n<<QUOTE {\"customer_name\":\"Samuel Kenyi\",\"items\":[{\"name\":\"Starlink Standard\",\"qty\":1}]}>>\n\nIf you have any questions or need further assistance, feel free to ask!";
+chk('both lines found, in order', array_map(fn ($b) => str_contains($b, 'Standard'), A::quoteBlocks($live4)), [false, true]);
+chk('one line, no line', [count(A::quoteBlocks('ok <<QUOTE {"items":[]}>>')), count(A::quoteBlocks('no marker'))], [1, 0]);
+chk('an unclosed last line is still found', count(A::quoteBlocks("text\n<<QUOTE {\"items\":[")), 1);
+$plain = A::withoutMarkers($live4);
+chk('no marker is left for the customer', [str_contains($plain, '<<'), str_contains($plain, 'QUOTE'), str_contains($plain, 'feel free to ask!')], [false, false, true]);
+chk('an unclosed marker is removed to the end', A::withoutMarkers("Sure.\n<<QUOTE {\"items\":[{\"name\""), 'Sure.');
+chk('the claims go too (the PDFs say it)', str_contains(A::withoutQuoteClaims($plain), 'here is your quotation'), false);
+require_once __DIR__ . '/../app/Services/Travel/Conversation/TravelTurn.php';
+chk('stripRetailMarkers removes every one, not only the first', \App\Services\Travel\Conversation\TravelTurn::stripRetailMarkers("a <<QUOTE {}>> b <<QUOTE {}>> c <<ORDER {}>> d <<ORDER {}>>"), 'a  b  c  d');
+
 echo "== how many users\n";
 chk('live: "18 people" then "let the number users reach 45"', P::users(['It can connect 18 people, and they may use it for their own coordination  purposes', "If that's so, let the number users reach 45 minimal"]), 45);
 chk('"users will be about 40", "people up to 35"', [P::users(['users will be about 40']), P::users(['people up to 35'])], [40, 35]);
