@@ -278,9 +278,9 @@ final class TravelTurn
     /** Remove retail markers a model might emit. A travel agency never runs the order or quotation pipeline. */
     public static function stripRetailMarkers(string $reply): string
     {
+        // Every occurrence, not only the first (live, 8 Dec 2026: a second <<QUOTE>> line reached a customer).
         foreach (['<<ORDER', '<<QUOTE', '<<ACCEPT_QUOTE'] as $m) {
-            $pos = stripos($reply, $m);
-            if ($pos !== false) {
+            while (($pos = stripos($reply, $m)) !== false) {
                 $end = strpos($reply, '>>', $pos);
                 $reply = $end === false ? substr($reply, 0, $pos) : substr($reply, 0, $pos) . substr($reply, $end + 2);
             }

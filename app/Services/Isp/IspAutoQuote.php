@@ -65,9 +65,71 @@ class IspAutoQuote
 
             return ['reply' => $reply, 'sent' => false];
         }
+        // "Send quotations of both" (live, 8 Dec 2026): the model wrote two <<QUOTE>> lines; only the first was made
+        // and the second reached the customer as text. Each line is now its own quotation (up to MAX_QUOTES).
+        $blocks = self::quoteBlocks($reply);
+        if (count($blocks) > 1) {
+            return $this->captureMany($tenant, $convo, $from, $reply, $blocks, $gateway);
+        }
+
+        return $this->captureOne($tenant, $convo, $from, $reply, $gateway);
+    }
+
+    /** The most quotations made from one reply ("both", "the three options"). */
+    public const MAX_QUOTES = 3;
+
+    /** PURE. Every <<QUOTE …>> line in the reply, in order (an unclosed last one runs to the end). */
+    public static function quoteBlocks(string $reply): array
+    {
+        preg_match_all('/<<QUOTE\b.*?(?:>>|$)/is', $reply, $m);
+
+        return array_values(array_filter(array_map('trim', $m[0]), fn ($b) => $b !== ''));
+    }
+
+    /** PURE. The reply with every hidden <<…>> line removed. */
+    public static function withoutMarkers(string $reply): string
+    {
+        return trim((string) preg_replace("/\n{3,}/", "\n\n", (string) preg_replace('/[ \t]*<<[A-Z_]+\b.*?(?:>>|$)[ \t]*/is', '', $reply)));
+    }
+
+    /**
+     * Several quotations in one reply: each line made on its own (the model's text goes before the first, minus its
+     * "here is your quotation" sentences: the PDFs and one closing message say that), then one closing message.
+     */
+    private function captureMany(Tenant $tenant, Conversation $convo, string $from, string $reply, array $blocks, WhatsAppGateway $gateway): array
+    {
+        $text = self::withoutQuoteClaims(self::withoutMarkers($reply));
+        $after = null;
+        $sent = 0;
+        $other = [];
+        foreach (array_slice($blocks, 0, self::MAX_QUOTES) as $i => $block) {
+            $r = $this->captureOne($tenant, $convo, $from, ($i === 0 && $text !== '' ? $text . "\n" : '') . $block, $gateway);
+            if ($r['sent']) {
+                $sent++;
+                $after ??= $r['reply'];
+            } elseif (trim($r['reply']) !== '') {
+                $other[] = trim($r['reply']);
+            }
+            if ($i === 0 && ! $r['sent'] && $text !== '') {
+                $text = '';                                  // the text went with the first answer already
+            }
+        }
+        if ($after !== null && $sent > 1) {
+            $after = str_replace('Here is your quotation', 'Here are your quotations', $after);
+        }
+        $parts = array_values(array_unique(array_filter(array_merge($other, [$after]))));
+
+        return ['reply' => trim(implode("\n\n", $parts)), 'sent' => $sent > 0];
+    }
+
+    /** One <<QUOTE>> line: priced from the catalogue, drawn, sent; or the reason it cannot be. */
+    private function captureOne(Tenant $tenant, Conversation $convo, string $from, string $reply, WhatsAppGateway $gateway): array
+    {
+        $pos = stripos($reply, '<<QUOTE');
         $end = strpos($reply, '>>', $pos);
         $block = $end === false ? substr($reply, $pos) : substr($reply, $pos, $end + 2 - $pos);
-        $clean = trim(substr($reply, 0, $pos) . ($end === false ? '' : substr($reply, $end + 2)));
+        // No hidden line ever reaches the customer, whatever else the model wrote.
+        $clean = self::withoutMarkers(substr($reply, 0, $pos) . ($end === false ? '' : substr($reply, $end + 2)));
         // The name the customer gave in the chat travels in the hidden line (live, 17 Nov 2026: "My name
         // is peter" was said, and the quotation was billed to a bare phone number).
         $name = trim((string) ($convo->customer_name ?? '')) ?: IspQuotePlan::customerName($block);
